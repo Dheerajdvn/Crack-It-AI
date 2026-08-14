@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+mypersonalai-ui/node_modules/
+
+# Rust build artifacts
+target/
+mypersonalai-ui/src-tauri/target/
+
+# Frontend build outputs
+dist/
+mypersonalai-ui/dist/
+
+# Executables & logs
+*.exe
+MyPersonalAI.exe
+tauri-logs/
+*.log
+
+# IDE & OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Secrets & Local Configs
+.env
+.env.*
+!.env.example

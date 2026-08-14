@@ -1,0 +1,618 @@
+import React, { useEffect, useRef, useState } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import {
+  AlertCircle,
+  Camera,
+  Check,
+  Copy,
+  Eye,
+  Headphones,
+  HelpCircle,
+  Layers,
+  Loader2,
+  Mic,
+  MicOff,
+  Monitor,
+  MonitorOff,
+  Play,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Square,
+  VolumeX,
+  Wand2,
+  X,
+  Zap,
+} from 'lucide-react';
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import type { AudioCaptureStatus } from '../types/chat';
+
+interface OverlayViewProps {
+  provider?: string;
+  onClose?: () => void;
+}
+
+export function OverlayView({ provider: initialProvider, onClose }: OverlayViewProps) {
+  const [provider, setProvider] = useState(() => {
+    return initialProvider || localStorage.getItem('mypersonalai_default_provider') || 'GEMINI';
+  });
+  const [promptText, setPromptText] = useState('');
+  const [streamedText, setStreamedText] = useState('');
+  const [streaming, setStreaming] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [activeMode, setActiveMode] = useState<string>('what_to_say');
+  const [stealthMode, setStealthMode] = useState(true);
+  const [autoAssist, setAutoAssist] = useState(false);
+
+  // Transparency Modes: 0 = Normal Solid (100%), 1 = Transparent Glass (78%), 2 = Ghost (35%)
+  const [opacityMode, setOpacityMode] = useState<number>(0);
+  const opacityLevels = [
+    { label: 'Normal Mode', shortLabel: 'Normal', bg: 'bg-[#111214]', blur: 'backdrop-blur-none', border: 'border-[#282a32]' },
+    { label: 'Transparent Glass', shortLabel: 'Transparent', bg: 'bg-[#111214]/78', blur: 'backdrop-blur-2xl', border: 'border-white/15' },
+    { label: 'Ghost Mode', shortLabel: 'Ghost', bg: 'bg-[#111214]/35', blur: 'backdrop-blur-md', border: 'border-white/10' },
+  ];
+
+  // Context status
+  const [micActive, setMicActive] = useState(false);
+  const [loopbackActive, setLoopbackActive] = useState(false);
+  const [screenActive, setScreenActive] = useState(false);
+
+  const [interviewerText, setInterviewerText] = useState<string>('');
+  const [screenText, setScreenText] = useState<string>('');
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const lastInterviewerRef = useRef<string>('');
+
+  const toggleStealthMode = async () => {
+    const nextVal = !stealthMode;
+    setStealthMode(nextVal);
+    try {
+      await invoke('set_overlay_capture_exclusion', { enabled: nextVal });
+    } catch (err) {
+      console.error('Error toggling capture exclusion:', err);
+    }
+  };
+
+  const toggleMic = async () => {
+    try {
+      const status = await invoke<AudioCaptureStatus>('toggle_audio_capture', { enabled: !micActive });
+      setMicActive(status.micActive);
+    } catch (err) {
+      console.error('Error toggling microphone capture:', err);
+    }
+  };
+
+  const toggleLoopback = async () => {
+    try {
+      const status = await invoke<AudioCaptureStatus>('toggle_loopback_capture', { enabled: !loopbackActive });
+      setLoopbackActive(status.loopbackActive);
+    } catch (err) {
+      console.error('Error toggling loopback capture:', err);
+    }
+  };
+
+  const toggleScreen = async () => {
+    try {
+      const status = await invoke<{ active: boolean }>('toggle_screen_capture', { enabled: !screenActive });
+      setScreenActive(status.active);
+    } catch (err) {
+      console.error('Error toggling screen capture:', err);
+    }
+  };
+
+  const toggleAutoAssist = async () => {
+    const next = !autoAssist;
+    setAutoAssist(next);
+    try {
+      await invoke('set_auto_assist', { enabled: next });
+    } catch (err) {
+      console.error('Error toggling auto assist:', err);
+    }
+  };
+
+  const cycleOpacity = () => {
+    setOpacityMode((prev) => (prev + 1) % opacityLevels.length);
+  };
+
+  // Auto-scroll during streaming
+  useEffect(() => {
+    if (streaming && scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }
+  }, [streamedText, streaming]);
+
+  // Focus input on mount
+  useEffect(() => {
+    inputRef.current?.focus();
+  }, []);
+
+  // Listen for Tauri live streaming chunks
+  useEffect(() => {
+    let unlistenChunk: (() => void) | undefined;
+    let unlistenDone: (() => void) | undefined;
+
+    void (async () => {
+      unlistenChunk = await listen<string>('ai-stream-chunk', (event) => {
+        setStreamedText((prev) => prev + event.payload);
+      });
+
+      unlistenDone = await listen<unknown>('ai-stream-done', () => {
+        setStreaming(false);
+      });
+    })();
+
+    return () => {
+      if (unlistenChunk) unlistenChunk();
+      if (unlistenDone) unlistenDone();
+    };
+  }, []);
+
+  // Poll for dual audio and screen OCR context
+  useEffect(() => {
+    const interval = window.setInterval(async () => {
+      try {
+        const audioStatus = await invoke<AudioCaptureStatus>('get_audio_capture_status');
+        setMicActive(audioStatus.micActive);
+        setLoopbackActive(audioStatus.loopbackActive);
+
+        if (audioStatus.lastLoopbackTranscript && audioStatus.lastLoopbackTranscript.trim()) {
+          const q = audioStatus.lastLoopbackTranscript.trim();
+          setInterviewerText(q);
+          // Auto-trigger assist if enabled and new interviewer question arrives
+          if (autoAssist && !streaming && q !== lastInterviewerRef.current) {
+            lastInterviewerRef.current = q;
+            void executeAssist('what_to_say', q);
+          }
+        }
+
+        const screenStatus = await invoke<{ active: boolean; lastText?: string }>('get_screen_capture_status');
+        setScreenActive(screenStatus.active);
+        if (screenStatus.lastText) {
+          setScreenText(screenStatus.lastText);
+        }
+      } catch (err) {
+        // Ignore polling errors
+      }
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [autoAssist, streaming]);
+
+  const clearQuestion = async () => {
+    try {
+      await invoke('clear_audio_transcript');
+      await invoke('clear_screen_text');
+      setInterviewerText('');
+      setScreenText('');
+      setPromptText('');
+      lastInterviewerRef.current = '';
+    } catch (err) {
+      console.error('Error clearing question:', err);
+    }
+  };
+
+  const handlePasteContextToInput = (text: string) => {
+    setPromptText(text);
+    inputRef.current?.focus();
+  };
+
+  const executeAssist = async (mode: string = 'what_to_say', customQuery?: string, includeVision?: boolean) => {
+    if (streaming) return;
+
+    const query = customQuery !== undefined ? customQuery : (promptText || interviewerText);
+    
+    // Clear question input and prompt immediately so next question starts fresh
+    setPromptText('');
+    setInterviewerText('');
+    lastInterviewerRef.current = '';
+    invoke('clear_audio_transcript').catch(() => {});
+
+    setActiveMode(mode);
+    setStreaming(true);
+    setStreamedText('');
+    setError(null);
+
+    try {
+      await invoke('ask_overlay_assist', {
+        input: {
+          prompt: query,
+          mode,
+          provider,
+          model: null,
+          includeScreenImage: includeVision || mode === 'solve_code' || mode === 'vision',
+        },
+      });
+    } catch (err) {
+      setError(typeof err === 'string' ? err : 'Failed to connect to AI Provider.');
+    } finally {
+      setStreaming(false);
+    }
+  };
+
+  const handleStop = () => {
+    setStreaming(false);
+  };
+
+  const handleClear = () => {
+    setStreamedText('');
+    setError(null);
+    setPromptText('');
+  };
+
+  const handleCopy = () => {
+    if (streamedText) {
+      void navigator.clipboard.writeText(streamedText);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      void executeAssist(activeMode);
+    } else if (e.key === 'Escape') {
+      handleClear();
+    }
+  };
+
+  const handleHeaderMouseDown = (e: React.MouseEvent<HTMLElement>) => {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement;
+    if (target.closest('button, input, textarea, select, a, [role="button"]')) {
+      return;
+    }
+    void (async () => {
+      try {
+        const { getCurrentWindow } = await import('@tauri-apps/api/window');
+        await getCurrentWindow().startDragging();
+      } catch (err) {
+        console.error('[Overlay] Error dragging window:', err);
+      }
+    })();
+  };
+
+  const currentOpacity = opacityLevels[opacityMode];
+
+  const modeLabels: Record<string, string> = {
+    assist: 'Smart Assist',
+    what_to_say: 'What should I say?',
+    solve_code: 'Solve Code',
+    follow_ups: 'Follow-ups',
+    recap: 'Recap',
+  };
+
+  return (
+    <div
+      className={`flex h-screen w-screen flex-col ${currentOpacity.bg} text-slate-100 ${currentOpacity.blur} shadow-2xl rounded-2xl border ${currentOpacity.border} overflow-hidden select-none transition-all duration-200`}
+      style={{
+        fontFamily: "'Inter', system-ui, -apple-system, sans-serif",
+        boxShadow: '0 25px 60px -15px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.15)',
+      }}
+    >
+      {/* 1. Ultra-Compact Top Header Bar (Height ~28px) */}
+      <header
+        data-tauri-drag-region
+        onMouseDown={handleHeaderMouseDown}
+        className="flex h-7 items-center justify-between px-2.5 bg-black/40 border-b border-white/10 cursor-default shrink-0 gap-1.5 overflow-x-auto scrollbar-none"
+      >
+        {/* Left Toggles: Stealth, Loopback, Mic, Screen, Auto */}
+        <div data-tauri-drag-region className="flex items-center gap-1 shrink-0">
+          <button
+            onClick={toggleStealthMode}
+            title={stealthMode ? 'Stealth ON (Invisible to screen shares). Click to toggle.' : 'Stealth OFF (Visible). Click to toggle.'}
+            className={`flex items-center gap-1 rounded-full px-2 py-0.5 border text-[9px] font-medium transition-all ${
+              stealthMode
+                ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400'
+                : 'bg-amber-500/15 border-amber-500/30 text-amber-400'
+            }`}
+          >
+            {stealthMode ? <ShieldCheck size={10} /> : <Eye size={10} />}
+            <span>{stealthMode ? 'Stealth' : 'Visible'}</span>
+          </button>
+
+          {/* Interviewer Speaker Loopback Capture */}
+          <button
+            onClick={toggleLoopback}
+            title={loopbackActive ? 'Interviewer Speaker Loopback Active. Click to Mute.' : 'Interviewer Loopback Muted. Click to Start.'}
+            className={`flex items-center gap-1 rounded-full px-2 py-0.5 border text-[9px] font-medium transition-all ${
+              loopbackActive
+                ? 'bg-purple-500/25 border-purple-500/40 text-purple-300'
+                : 'bg-white/5 border-white/10 text-slate-400 hover:bg-white/10'
+            }`}
+          >
+            {loopbackActive ? <Headphones size={9} className="animate-pulse text-purple-400" /> : <VolumeX size={9} />}
+            <span>{loopbackActive ? 'Interviewer ON' : 'Speaker OFF'}</span>
+          </button>
+
+          {/* Candidate Microphone Capture */}
+          <button
+            onClick={toggleMic}
+            title={micActive ? 'Your Mic Listening. Click to Mute.' : 'Mic Muted. Click to Start.'}
+            className={`flex items-center gap-1 rounded-full px-2 py-0.5 border text-[9px] font-medium transition-all ${
+              micActive
+                ? 'bg-emerald-500/20 border-emerald-500/35 text-emerald-300'
+                : 'bg-white/5 border-white/10 text-slate-400 hover:bg-white/10'
+            }`}
+          >
+            {micActive ? <Mic size={9} className="animate-pulse text-emerald-400" /> : <MicOff size={9} />}
+            <span>{micActive ? 'Mic ON' : 'Muted'}</span>
+          </button>
+
+          {/* Screen OCR Capture */}
+          <button
+            onClick={toggleScreen}
+            title={screenActive ? 'Screen OCR Active. Click to Stop.' : 'Screen OCR Idle. Click to Start.'}
+            className={`flex items-center gap-1 rounded-full px-2 py-0.5 border text-[9px] font-medium transition-all ${
+              screenActive
+                ? 'bg-sky-500/20 border-sky-500/35 text-sky-300'
+                : 'bg-white/5 border-white/10 text-slate-400 hover:bg-white/10'
+            }`}
+          >
+            {screenActive ? <Monitor size={9} className="text-sky-400" /> : <MonitorOff size={9} />}
+            <span>{screenActive ? 'OCR' : 'OCR Off'}</span>
+          </button>
+
+          {/* Auto-Assist Toggle */}
+          <button
+            onClick={toggleAutoAssist}
+            title={autoAssist ? 'Auto-Assist ON (Auto-triggers answer when interviewer finishes speaking). Click to toggle.' : 'Auto-Assist OFF. Click to enable.'}
+            className={`flex items-center gap-1 rounded-full px-2 py-0.5 border text-[9px] font-medium transition-all ${
+              autoAssist
+                ? 'bg-amber-500/20 border-amber-500/40 text-amber-300'
+                : 'bg-white/5 border-white/10 text-slate-400 hover:bg-white/10'
+            }`}
+          >
+            <Zap size={9} className={autoAssist ? 'text-amber-400' : 'text-slate-500'} />
+            <span>{autoAssist ? 'Auto ON' : 'Auto OFF'}</span>
+          </button>
+
+          <button
+            onClick={cycleOpacity}
+            title={`HUD Background: ${currentOpacity.label}. Click to cycle transparency.`}
+            className={`flex items-center gap-1 rounded-full px-2 py-0.5 border text-[9px] font-medium transition-all ${
+              opacityMode === 0
+                ? 'border-[#3a3f4d] bg-[#1c1f26] text-slate-200'
+                : 'border-blue-500/30 bg-blue-500/15 text-blue-300'
+            }`}
+          >
+            <Layers size={9} className={opacityMode === 0 ? 'text-slate-400' : 'text-blue-400'} />
+            <span>{currentOpacity.shortLabel}</span>
+          </button>
+        </div>
+
+        {/* Right Controls: Model select & Close */}
+        <div className="flex items-center gap-1 shrink-0">
+          <div className="bg-blue-600 text-white font-medium text-[9px] px-2 py-0.5 rounded-full shadow-sm">
+            {modeLabels[activeMode] || 'Assistant'}
+          </div>
+
+          <select
+            value={provider}
+            onChange={(e) => {
+              setProvider(e.target.value);
+              localStorage.setItem('mypersonalai_default_provider', e.target.value);
+            }}
+            className="rounded bg-black/50 px-1.5 py-0.5 text-[9px] font-medium text-slate-200 border border-white/10 outline-none hover:bg-slate-800 cursor-pointer"
+          >
+            <option value="GEMINI">Gemini</option>
+            <option value="GROQ">Groq</option>
+            <option value="OPENAI">OpenAI</option>
+            <option value="ANTHROPIC">Claude</option>
+          </select>
+
+          {onClose && (
+            <button
+              onClick={onClose}
+              title="Close HUD (Alt+Shift+I)"
+              className="rounded p-0.5 text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
+            >
+              <X size={11} />
+            </button>
+          )}
+        </div>
+      </header>
+
+      {/* 2. Live Interviewer Question Bar (Isolated & Auto-Clearing with Paste, Answer, Clear) */}
+      <div className="flex items-center justify-between px-2.5 py-1.5 bg-black/45 border-b border-white/10 text-[10px] text-slate-300 gap-2 shrink-0 overflow-x-auto scrollbar-none">
+        <div className="flex items-center gap-2 truncate flex-1">
+          {interviewerText ? (
+            <span className="truncate bg-purple-500/20 border border-purple-500/35 px-2 py-0.5 rounded text-purple-100 font-medium flex items-center gap-1.5">
+              🎧 <strong className="text-purple-300">Question:</strong> &ldquo;{interviewerText}&rdquo;
+            </span>
+          ) : screenText ? (
+            <span className="truncate bg-sky-500/10 border border-sky-500/25 px-2 py-0.5 rounded text-sky-200 text-[9px] flex items-center gap-1.5">
+              🖥️ <strong className="text-sky-300">Screen OCR:</strong> {screenText.slice(0, 50)}...
+            </span>
+          ) : (
+            <span className="text-slate-400 text-[10px] italic flex items-center gap-1.5 px-1">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400/80 animate-pulse" />
+              Waiting for interviewer question...
+            </span>
+          )}
+        </div>
+
+        {(interviewerText || screenText) && (
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              onClick={() => handlePasteContextToInput(interviewerText || screenText)}
+              disabled={streaming}
+              title="Paste question into prompt input"
+              className="text-[9px] font-medium text-sky-300 hover:text-white bg-sky-600/25 hover:bg-sky-600/40 px-2 py-0.5 rounded border border-sky-500/30 transition-colors"
+            >
+              Paste
+            </button>
+            <button
+              onClick={() => void executeAssist('what_to_say', interviewerText || screenText)}
+              disabled={streaming}
+              title="Generate answer and clear question"
+              className="text-[9px] font-bold text-blue-300 hover:text-white bg-blue-600/30 hover:bg-blue-600/50 px-2 py-0.5 rounded border border-blue-500/30 transition-colors"
+            >
+              ⚡ Answer
+            </button>
+            <button
+              onClick={() => void clearQuestion()}
+              title="Clear question & reset context pipeline"
+              className="text-[9px] text-slate-400 hover:text-rose-300 bg-white/5 hover:bg-rose-500/20 px-2 py-0.5 rounded border border-white/10 transition-colors"
+            >
+              ✕ Clear
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* 3. Main Streamed Answer Viewport (Maximized Height >90%) */}
+      <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-2.5 min-h-0 select-text">
+        {error && (
+          <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-2.5 text-xs text-rose-300">
+            <AlertCircle size={13} className="shrink-0" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        {streamedText && (
+          <div className="space-y-1.5">
+            <div
+              className="prose prose-invert prose-sm max-w-none text-[13px] leading-relaxed text-slate-100 font-normal"
+              style={
+                {
+                  '--tw-prose-body': '#f1f5f9',
+                  '--tw-prose-headings': '#ffffff',
+                  '--tw-prose-code': '#93c5fd',
+                  '--tw-prose-bullets': '#94a3b8',
+                } as React.CSSProperties
+              }
+            >
+              <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                {streamedText.startsWith('“') || streamedText.startsWith('"')
+                  ? streamedText
+                  : `“${streamedText}”`}
+              </ReactMarkdown>
+            </div>
+          </div>
+        )}
+
+        {streaming && !streamedText && (
+          <div className="flex items-center gap-2 text-xs text-blue-400 py-2">
+            <Loader2 size={13} className="animate-spin" />
+            <span>Generating answer...</span>
+          </div>
+        )}
+      </div>
+
+      {/* 4. Ultra-Compact Bottom Toolbar & Input Combined */}
+      <footer className="px-2.5 pb-2 pt-0.5 shrink-0 space-y-1">
+        {/* Quick Click Action Chips */}
+        <div className="flex items-center justify-between px-1 text-[10px] text-slate-400">
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => void executeAssist('what_to_say')}
+              disabled={streaming}
+              className="flex items-center gap-1 text-sky-400 hover:text-white transition-colors font-medium"
+            >
+              <Wand2 size={11} />
+              <span>What should I say?</span>
+            </button>
+            <span className="text-slate-600">•</span>
+            <button
+              onClick={() => void executeAssist('solve_code', undefined, true)}
+              disabled={streaming}
+              className="flex items-center gap-1 text-emerald-400 hover:text-white transition-colors font-medium"
+            >
+              <Sparkles size={11} />
+              <span>Solve Code</span>
+            </button>
+            <span className="text-slate-600">•</span>
+            <button
+              onClick={() => void executeAssist('vision', 'Analyze and solve the code or architecture diagram on my screen.', true)}
+              disabled={streaming}
+              title="Capture active screen & analyze with multimodal vision"
+              className="flex items-center gap-1 text-sky-400 hover:text-white transition-colors font-medium"
+            >
+              <Camera size={11} />
+              <span>Snap & Solve</span>
+            </button>
+            <span className="text-slate-600">•</span>
+            <button
+              onClick={() => void executeAssist('follow_ups')}
+              disabled={streaming}
+              className="flex items-center gap-1 hover:text-white transition-colors"
+            >
+              <HelpCircle size={11} className="text-indigo-400" />
+              <span>Follow-ups</span>
+            </button>
+            <span className="text-slate-600">•</span>
+            <button
+              onClick={() => void executeAssist('recap')}
+              disabled={streaming}
+              className="flex items-center gap-1 hover:text-white transition-colors"
+            >
+              <RefreshCw size={11} className="text-purple-400" />
+              <span>Recap</span>
+            </button>
+          </div>
+
+          {streamedText && !streaming && (
+            <button
+              onClick={handleCopy}
+              title="Copy answer"
+              className="flex items-center gap-1 text-[9px] text-slate-400 hover:text-white"
+            >
+              {copied ? <Check size={10} className="text-emerald-400" /> : <Copy size={10} />}
+              <span>{copied ? 'Copied' : 'Copy'}</span>
+            </button>
+          )}
+        </div>
+
+        {/* Ultra-Slim Input Bar */}
+        <div className="h-8 rounded-xl border border-white/15 bg-white/[0.06] px-2 flex items-center gap-1.5 focus-within:border-blue-500/50 focus-within:bg-white/[0.09] transition-all">
+          <span className="flex items-center gap-1 rounded bg-white/10 px-1.5 py-0.5 text-[9px] font-medium text-slate-300">
+            <Zap size={9} className="text-amber-400" />
+            <span>Smart</span>
+          </span>
+
+          <input
+            ref={inputRef}
+            type="text"
+            value={promptText}
+            onChange={(e) => setPromptText(e.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder="Ask about screen or interview question, or Enter for Assist"
+            disabled={streaming}
+            className="flex-1 bg-transparent text-[11px] text-white placeholder:text-slate-500 outline-none"
+          />
+
+          {promptText && !streaming && (
+            <button
+              onClick={() => setPromptText('')}
+              title="Clear input text"
+              className="text-slate-400 hover:text-white p-0.5"
+            >
+              <X size={12} />
+            </button>
+          )}
+
+          {streaming ? (
+            <button
+              onClick={handleStop}
+              className="rounded-full bg-rose-600 hover:bg-rose-500 p-1 text-white shadow-md shadow-rose-600/30 flex items-center justify-center shrink-0"
+            >
+              <Square size={9} />
+            </button>
+          ) : (
+            <button
+              onClick={() => void executeAssist(activeMode)}
+              disabled={streaming || (!promptText.trim() && !interviewerText && !screenText)}
+              className="rounded-full bg-blue-600 hover:bg-blue-500 disabled:opacity-40 p-1 text-white shadow-md shadow-blue-600/30 flex items-center justify-center shrink-0 cursor-pointer"
+            >
+              <Play size={9} className="fill-white translate-x-0.5" />
+            </button>
+          )}
+        </div>
+      </footer>
+    </div>
+  );
+}
