@@ -161,17 +161,17 @@ export function OverlayView({ provider: initialProvider, onClose }: OverlayViewP
     inputRef.current?.focus();
   }, []);
 
-  // Listen for Tauri live streaming chunks
+  // Listen for Tauri live streaming chunks (Isolated to HUD)
   useEffect(() => {
     let unlistenChunk: (() => void) | undefined;
     let unlistenDone: (() => void) | undefined;
 
     void (async () => {
-      unlistenChunk = await listen<string>('ai-stream-chunk', (event) => {
+      unlistenChunk = await listen<string>('overlay-stream-chunk', (event) => {
         setStreamedText((prev) => prev + event.payload);
       });
 
-      unlistenDone = await listen<unknown>('ai-stream-done', () => {
+      unlistenDone = await listen<unknown>('overlay-stream-done', () => {
         setStreaming(false);
       });
     })();
@@ -274,7 +274,7 @@ export function OverlayView({ provider: initialProvider, onClose }: OverlayViewP
     }
 
     try {
-      await invoke('ask_overlay_assist', {
+      const finalResult = await invoke<string>('ask_overlay_assist', {
         input: {
           prompt: query,
           mode,
@@ -283,6 +283,9 @@ export function OverlayView({ provider: initialProvider, onClose }: OverlayViewP
           includeScreenImage: includeVision || mode === 'solve_code' || mode === 'vision',
         },
       });
+      if (finalResult && finalResult.trim()) {
+        setStreamedText(finalResult.trim());
+      }
     } catch (err) {
       setError(typeof err === 'string' ? err : 'Failed to connect to AI Provider.');
     } finally {

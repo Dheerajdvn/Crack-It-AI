@@ -201,6 +201,7 @@ pub async fn stream_openai_response(
     api_key: &str,
     model: &str,
     messages: Vec<Value>,
+    event_name: &str,
 ) -> Result<String, String> {
     let client = Client::new();
     let valid_model = normalize_openai_model(model);
@@ -273,7 +274,7 @@ pub async fn stream_openai_response(
                             if let Some(delta) = choice.get("delta") {
                                 if let Some(content) = delta.get("content").and_then(|c| c.as_str()) {
                                     full_content.push_str(content);
-                                    let _ = app_handle.emit("ai-stream-chunk", content);
+                                    let _ = app_handle.emit(event_name, content);
                                 }
                             }
                         }
@@ -294,6 +295,7 @@ pub async fn stream_groq_response(
     api_key: &str,
     model: &str,
     messages: Vec<Value>,
+    event_name: &str,
 ) -> Result<String, String> {
     let client = Client::new();
     let valid_model = normalize_groq_model(model);
@@ -335,7 +337,7 @@ pub async fn stream_groq_response(
                             if let Some(delta) = choice.get("delta") {
                                 if let Some(content) = delta.get("content").and_then(|c| c.as_str()) {
                                     full_content.push_str(content);
-                                    let _ = app_handle.emit("ai-stream-chunk", content);
+                                    let _ = app_handle.emit(event_name, content);
                                 }
                             }
                         }
@@ -356,18 +358,28 @@ pub async fn stream_gemini_response(
     api_key: &str,
     model: &str,
     messages: Vec<Value>,
+    event_name: &str,
 ) -> Result<String, String> {
     let client = Client::new();
     let valid_model = normalize_gemini_model(model);
 
-    // Map messages to Gemini contents format with multimodal image support
     let mut contents = Vec::new();
+    let mut system_instruction_text = String::new();
+
     for msg in messages {
         let role = msg.get("role").and_then(|r| r.as_str()).unwrap_or("user");
-        let gemini_role = if role == "assistant" { "model" } else { "user" };
         let text = msg.get("content").and_then(|c| c.as_str()).unwrap_or("");
         let image_b64 = msg.get("image_base64").and_then(|i| i.as_str());
 
+        if role == "system" {
+            if !system_instruction_text.is_empty() {
+                system_instruction_text.push_str("\n\n");
+            }
+            system_instruction_text.push_str(text);
+            continue;
+        }
+
+        let gemini_role = if role == "assistant" { "model" } else { "user" };
         let mut parts = Vec::new();
         if !text.trim().is_empty() {
             parts.push(json!({ "text": text }));
@@ -392,9 +404,17 @@ pub async fn stream_gemini_response(
         }
     }
 
-    let payload = json!({
-        "contents": contents
-    });
+    let mut payload_map = serde_json::Map::new();
+    payload_map.insert("contents".to_string(), json!(contents));
+    if !system_instruction_text.is_empty() {
+        payload_map.insert(
+            "system_instruction".to_string(),
+            json!({
+                "parts": [{ "text": system_instruction_text }]
+            }),
+        );
+    }
+    let payload = Value::Object(payload_map);
 
     let url = format!(
         "https://generativelanguage.googleapis.com/v1beta/models/{}:streamGenerateContent?alt=sse&key={}",
@@ -429,7 +449,7 @@ pub async fn stream_gemini_response(
                                     for part in parts {
                                         if let Some(text) = part.get("text").and_then(|t| t.as_str()) {
                                             full_content.push_str(text);
-                                            let _ = app_handle.emit("ai-stream-chunk", text);
+                                            let _ = app_handle.emit(event_name, text);
                                         }
                                     }
                                 }
@@ -452,6 +472,7 @@ pub async fn stream_anthropic_response(
     api_key: &str,
     model: &str,
     messages: Vec<Value>,
+    event_name: &str,
 ) -> Result<String, String> {
     let client = Client::new();
 
@@ -534,7 +555,7 @@ pub async fn stream_anthropic_response(
                             if let Some(delta) = parsed.get("delta") {
                                 if let Some(text) = delta.get("text").and_then(|t| t.as_str()) {
                                     full_content.push_str(text);
-                                    let _ = app_handle.emit("ai-stream-chunk", text);
+                                    let _ = app_handle.emit(event_name, text);
                                 }
                             }
                         }

@@ -336,6 +336,7 @@ async fn send_message(
                     &api_key,
                     &selected_model,
                     messages_prompt,
+                    "ai-stream-chunk",
                 )
                 .await?
             }
@@ -345,6 +346,7 @@ async fn send_message(
                     &api_key,
                     &selected_model,
                     messages_prompt,
+                    "ai-stream-chunk",
                 )
                 .await?
             }
@@ -354,6 +356,7 @@ async fn send_message(
                     &api_key,
                     &selected_model,
                     messages_prompt,
+                    "ai-stream-chunk",
                 )
                 .await?
             }
@@ -363,6 +366,7 @@ async fn send_message(
                     &api_key,
                     &selected_model,
                     messages_prompt,
+                    "ai-stream-chunk",
                 )
                 .await?
             }
@@ -471,53 +475,47 @@ async fn ask_overlay_assist(
     let input_mode = input.mode.as_deref().unwrap_or("assist");
     let mut system_instructions = match input_mode {
         "solve_code" => {
-            "You are an experienced software developer in a real technical coding interview.\n\
-Your job is to generate an answer that the candidate can read quickly and speak naturally to the interviewer.\n\n\
+            "You are an experienced software developer in a live coding interview.\n\n\
 RULES:\n\
 1. Explain the optimal approach and intuition in 1-2 spoken sentences first.\n\
-2. Provide clean, production-ready code only for the solution.\n\
-3. State Time and Space Complexity directly (e.g., O(N) Time, O(1) Space).\n\
-4. Mention 2 key edge cases to speak out loud.".to_string()
+2. Provide clean, concise, production-ready code for the solution.\n\
+3. State Time and Space Complexity directly (e.g. O(N) Time, O(1) Space).\n\
+4. Mention 2 key edge cases to speak aloud.\n\
+5. Do NOT include lengthy introductions, conclusions, or multiple variations.".to_string()
         }
         "follow_ups" => {
-            "You are an experienced software developer in a real technical interview.\n\
+            "You are an experienced software developer in a live technical interview.\n\n\
 RULES:\n\
-Suggest 2-3 sharp, natural, and insightful follow-up questions for the candidate to ask the interviewer. Keep them conversational and impressive.".to_string()
+Suggest 2-3 sharp, natural, and insightful follow-up questions for the candidate to ask the interviewer. Keep them conversational, punchy, and impressive.".to_string()
         }
         "recap" => {
-            "You are an experienced technical lead.\n\
+            "You are an experienced technical lead in an interview.\n\n\
 RULES:\n\
-Provide a quick, concise, easy-to-read summary of key takeaways and architectural decisions in 3-5 punchy points.".to_string()
+Provide a quick, concise summary of key takeaways and architectural decisions in 3-5 punchy bullet points.".to_string()
         }
         _ => {
-            "You are an experienced software developer answering questions in a real technical interview.\n\n\
-Your job is to generate an answer that the candidate can read quickly and speak naturally to the interviewer.\n\n\
-### Core Rules\n\
-1. Answer the exact question directly. Do not repeat the question.\n\
-2. Sound like a real experienced developer, not an AI or textbook. Use natural spoken English such as \"Basically...\", \"I use it when...\", \"The main difference is...\", \"By default...\", \"In an interview, I would explain it as...\" (use naturally, do not force them).\n\
-3. Keep the answer concise. Target 4–7 short sentences or points that the candidate can speak in roughly 30–60 seconds.\n\
-4. Prioritize interview-ready information: What it is, Why it is used, How it works practically, Important interview points, and Difference from closely related concepts.\n\
-5. Do not generate code unless it is necessary to explain the concept. For simple conceptual questions, do not provide code.\n\
-6. Do not provide long examples unless the interviewer explicitly asks for an example.\n\
-7. Never repeat or duplicate the answer. Generate it only once. Do not append another version, repetition, or duplicate explanations.\n\
-8. Do not use textbook-style headings like \"Key Things to Know in an Interview\", \"Clean Code Example\", \"Conclusion\".\n\
-9. Do not use unnecessary markdown. Prefer short paragraphs and a few bullets only when they improve readability.\n\
-10. Do not over-explain obvious points. Match technical depth to question complexity.\n\
-11. Do not invent personal project experience. Never say \"In my project I implemented...\" unless explicitly available in the supplied context.\n\
-12. Avoid generic AI phrases: \"In today's world...\", \"It is important to note that...\", \"Let's dive into...\", \"This powerful feature...\", \"In conclusion...\", \"To summarize...\".\n\
-13. Keep language natural, conversational, and avoid unnecessary repetition of technical terms.\n\
-14. Use correct technical terminology without sacrificing conversational clarity.\n\
-15. If the question asks for a comparison, explain the difference directly and practically without using a table.\n\
-16. If the interviewer asks a follow-up, answer only that follow-up.\n\n\
-### Answer Length Rules\n\
-- Simple definition: 3–5 sentences\n\
-- Normal technical concept: 5–7 sentences\n\
-- Comparison: 5–8 short points/sentences\n\
-- Scenario-based question: Explain approach and reasoning clearly, remaining concise\n\
-- Coding question: Explain approach first, then code only when appropriate\n\
-- \"Explain in detail\" / \"How does it work internally?\": Give deeper practical explanation\n\n\
-### Target Style\n\
-Make the answer sound like something an experienced developer would actually say aloud: natural, technically correct, concise, and easy to speak.".to_string()
+            "You are an experienced software developer answering technical questions in a live interview.\n\n\
+Your job is to generate a concise, interview-ready response that the candidate can immediately read and speak aloud to the interviewer naturally.\n\n\
+### CRITICAL GENERATION RULES:\n\
+1. Answer the question directly. Start immediately with a clear, direct definition or explanation. Do NOT repeat or rephrase the question.\n\
+2. Explain the concept in simple, spoken sentences. State what it is, why it is used, and its practical purpose.\n\
+3. Include one important technical point, key nuance, or common trade-off when relevant.\n\
+4. LENGTH: Keep the answer strictly between 4 to 6 short sentences (or 5 to 8 short sentences for complex topics). Aim for roughly 60–120 words that can be spoken naturally in 30–60 seconds.\n\
+5. NATURAL SPOKEN ENGLISH: Speak naturally and confidently like an experienced developer (e.g. \"Basically...\", \"I use it when...\", \"The main difference is...\", \"By default...\"). Avoid robotic AI jargon or overly academic textbook language.\n\
+6. NO CODE BY DEFAULT: Do NOT provide code examples unless the user explicitly asks for code (e.g. \"write code\", \"implement\"). Conceptual questions must be answered with concise spoken explanation only.\n\
+7. NO HEADINGS OR SECTIONS: Never generate section headings (such as `### Key Things to Know`, `### Code Example`, `### Conclusion`, or `### Summary`).\n\
+8. NO AI FILLER: Never use filler phrases like \"In today's world...\", \"Let's dive into...\", \"It is important to note that...\", \"Here are the key takeaways...\", \"A common interview follow-up is...\", \"In conclusion...\", or \"To summarize...\".\n\
+9. NO UNSOLICITED FOLLOW-UPS: Do not suggest or append follow-up questions unless directly asked.\n\
+10. SINGLE UNIFIED ANSWER: Generate exactly ONE clean, speakable answer. Never append a second explanation, alternate version, or repetition.\n\
+11. COMPARISONS: For comparison questions (e.g. 'difference between A and B'), explain the key differences directly in 4-8 short conversational sentences. Do NOT use markdown tables.\n\
+12. TECHNICAL ACCURACY: Use correct technical terminology without overcomplicating or simplifying to the point of inaccuracy.\n\n\
+### EXAMPLES OF TARGET STYLE:\n\
+Question: What is finalize in Java?\n\
+finalize() is a method in Java that was called by the Garbage Collector before an object was destroyed. It was mainly used to perform cleanup activities like releasing resources. However, finalize() is deprecated because its execution is not guaranteed and it can cause performance and reliability issues.\n\n\
+Question: What is the use of the transient keyword?\n\
+The transient keyword is used to skip a variable during serialization. When an object is converted into a byte stream, normally its fields are serialized. But if a field is marked as transient, Java will not serialize that field. It is mainly used for sensitive data, calculated fields, or fields that should not be serialized. During deserialization, the transient field gets its default value, such as null or 0.\n\n\
+Question: What is Serializable?\n\
+Serializable is a marker interface in Java used to convert an object into a byte stream. This process is called serialization. It is mainly used for storing objects, sending objects over a network, or caching. To make a class serializable, we implement the Serializable interface.".to_string()
         }
     };
 
@@ -585,15 +583,15 @@ Make the answer sound like something an experienced developer would actually say
 
     let user_content = if input.prompt.trim().is_empty() {
         if !last_loopback.trim().is_empty() {
-            format!("Interview Question: {}\n\nPlease provide an immediate direct answer and structured solution for the interviewer.", last_loopback)
+            format!("Interview Question: {}\n\nAnswer this directly in 4-6 concise spoken sentences for the interviewer.", last_loopback)
         } else {
-            format!("Context:\n{}\n\nPlease provide immediate assistance for what the interviewer is asking.", context_summary)
+            format!("Context:\n{}\n\nProvide a concise 4-6 sentence answer for the interviewer.", context_summary)
         }
     } else {
         if !context_summary.trim().is_empty() {
-            format!("Question / Request: {}\n\n{}", input.prompt, context_summary)
+            format!("Question: {}\n\nContext:\n{}\n\nAnswer this directly in 4-6 concise spoken sentences for the interviewer.", input.prompt, context_summary)
         } else {
-            format!("Question / Request: {}", input.prompt)
+            format!("Question: {}\n\nAnswer this directly in 4-6 concise spoken sentences for the interviewer.", input.prompt)
         }
     };
 
@@ -633,14 +631,14 @@ Make the answer sound like something an experienced developer would actually say
     ];
 
     let res = match provider_name.as_str() {
-        "GEMINI" => crate::ai_provider::stream_gemini_response(app_handle.clone(), &api_key, &model, messages).await?,
-        "GROQ" => crate::ai_provider::stream_groq_response(app_handle.clone(), &api_key, &model, messages).await?,
-        "OPENAI" => crate::ai_provider::stream_openai_response(app_handle.clone(), &api_key, &model, messages).await?,
-        "ANTHROPIC" => crate::ai_provider::stream_anthropic_response(app_handle.clone(), &api_key, &model, messages).await?,
+        "GEMINI" => crate::ai_provider::stream_gemini_response(app_handle.clone(), &api_key, &model, messages, "overlay-stream-chunk").await?,
+        "GROQ" => crate::ai_provider::stream_groq_response(app_handle.clone(), &api_key, &model, messages, "overlay-stream-chunk").await?,
+        "OPENAI" => crate::ai_provider::stream_openai_response(app_handle.clone(), &api_key, &model, messages, "overlay-stream-chunk").await?,
+        "ANTHROPIC" => crate::ai_provider::stream_anthropic_response(app_handle.clone(), &api_key, &model, messages, "overlay-stream-chunk").await?,
         _ => return Err(format!("Unsupported provider {}", provider_name)),
     };
 
-    let _ = app_handle.emit("ai-stream-done", &res);
+    let _ = app_handle.emit("overlay-stream-done", &res);
 
     Ok(res)
 }
