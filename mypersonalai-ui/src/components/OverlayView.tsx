@@ -49,6 +49,35 @@ export function OverlayView({ provider: initialProvider, onClose }: OverlayViewP
   const [stealthMode, setStealthMode] = useState(true);
   const [autoAssist, setAutoAssist] = useState(false);
 
+  // HUD Answer Font Size (10px to 22px)
+  const [hudFontSize, setHudFontSize] = useState<number>(() => {
+    return parseInt(localStorage.getItem('crackit_hud_font_size') || '13', 10);
+  });
+
+  const changeHudFontSize = (delta: number) => {
+    setHudFontSize((prev) => {
+      const next = Math.max(10, Math.min(22, prev + delta));
+      localStorage.setItem('crackit_hud_font_size', next.toString());
+      window.dispatchEvent(new Event('crackit_hud_font_size_changed'));
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    const handleStorage = () => {
+      const saved = localStorage.getItem('crackit_hud_font_size');
+      if (saved) {
+        setHudFontSize(parseInt(saved, 10));
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    window.addEventListener('crackit_hud_font_size_changed', handleStorage);
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+      window.removeEventListener('crackit_hud_font_size_changed', handleStorage);
+    };
+  }, []);
+
   // Transparency Modes: 0 = Normal Solid (100%), 1 = Transparent Glass (78%), 2 = Ghost (35%)
   const [opacityMode, setOpacityMode] = useState<number>(0);
   const opacityLevels = [
@@ -517,9 +546,11 @@ export function OverlayView({ provider: initialProvider, onClose }: OverlayViewP
         {streamedText && (
           <div className="space-y-1.5">
             <div
-              className="prose prose-invert prose-sm max-w-none text-[13px] leading-relaxed text-slate-100 font-normal"
+              className="prose prose-invert prose-sm max-w-none leading-relaxed text-slate-100 font-normal select-text"
               style={
                 {
+                  fontSize: `${hudFontSize}px`,
+                  lineHeight: `${Math.round(hudFontSize * 1.58)}px`,
                   '--tw-prose-body': '#f1f5f9',
                   '--tw-prose-headings': '#ffffff',
                   '--tw-prose-code': '#93c5fd',
@@ -596,16 +627,37 @@ export function OverlayView({ provider: initialProvider, onClose }: OverlayViewP
             </button>
           </div>
 
-          {streamedText && !streaming && (
-            <button
-              onClick={handleCopy}
-              title="Copy answer"
-              className="flex items-center gap-1 text-[9px] text-slate-400 hover:text-white"
-            >
-              {copied ? <Check size={10} className="text-emerald-400" /> : <Copy size={10} />}
-              <span>{copied ? 'Copied' : 'Copy'}</span>
-            </button>
-          )}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {/* Quick HUD Font Size Zoom */}
+            <div className="flex items-center gap-0.5 rounded-full bg-white/5 px-1.5 py-0.5 border border-white/10 text-[9px] text-slate-400">
+              <button
+                onClick={() => changeHudFontSize(-1)}
+                title="Decrease Font Size"
+                className="hover:text-white px-1 font-bold transition-colors"
+              >
+                A-
+              </button>
+              <span className="text-[8px] font-mono text-blue-300 font-semibold px-0.5">{hudFontSize}px</span>
+              <button
+                onClick={() => changeHudFontSize(1)}
+                title="Increase Font Size"
+                className="hover:text-white px-1 font-bold transition-colors"
+              >
+                A+
+              </button>
+            </div>
+
+            {streamedText && !streaming && (
+              <button
+                onClick={handleCopy}
+                title="Copy answer"
+                className="flex items-center gap-1 text-[9px] text-slate-400 hover:text-white bg-white/5 hover:bg-white/10 px-1.5 py-0.5 rounded border border-white/10 transition-colors"
+              >
+                {copied ? <Check size={10} className="text-emerald-400" /> : <Copy size={10} />}
+                <span>{copied ? 'Copied' : 'Copy'}</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Ultra-Slim Input Bar */}

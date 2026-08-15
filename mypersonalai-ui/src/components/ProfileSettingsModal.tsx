@@ -18,6 +18,7 @@ import {
   RefreshCw,
   Save,
   Trash2,
+  Type,
   UploadCloud,
   User,
   X,
@@ -195,8 +196,17 @@ export function ProfileSettingsModal({ isOpen, onClose, onCredentialsUpdated }: 
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Audio settings
+  // Audio & HUD settings
   const [ocrInterval, setOcrInterval] = useState('3');
+  const [hudFontSize, setHudFontSize] = useState<number>(() => {
+    return parseInt(localStorage.getItem('crackit_hud_font_size') || '13', 10);
+  });
+
+  const handleHudFontSizeChange = (size: number) => {
+    setHudFontSize(size);
+    localStorage.setItem('crackit_hud_font_size', size.toString());
+    window.dispatchEvent(new Event('crackit_hud_font_size_changed'));
+  };
 
   // API Credentials State
   const [credentialsStatus, setCredentialsStatus] = useState<Record<CredentialProvider, boolean>>({
@@ -585,7 +595,7 @@ export function ProfileSettingsModal({ isOpen, onClose, onCredentialsUpdated }: 
             }`}
           >
             <Mic size={14} />
-            <span>Audio & Screen Settings</span>
+            <span>Audio, Vision & HUD Settings</span>
           </button>
 
           <button
@@ -1298,6 +1308,76 @@ export function ProfileSettingsModal({ isOpen, onClose, onCredentialsUpdated }: 
                     <option value="3">Every 3 seconds (Balanced - Recommended)</option>
                     <option value="5">Every 5 seconds (Low CPU)</option>
                   </select>
+                </div>
+              </div>
+
+              {/* HUD Answer Font Size Control */}
+              <div className="rounded-xl border border-[#22242a] bg-[#16171a] p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                    <Type size={15} className="text-blue-400" />
+                    <span>Stealth HUD Answer Font Size</span>
+                  </div>
+                  <span className="rounded-full bg-blue-500/15 border border-blue-500/30 px-2.5 py-0.5 text-xs font-mono font-bold text-blue-300">
+                    {hudFontSize}px
+                  </span>
+                </div>
+
+                <p className="text-[11px] text-slate-400">
+                  Increase or decrease the font size of generated answers inside the HUD overlay to optimize readability during live calls.
+                </p>
+
+                {/* Preset Buttons */}
+                <div className="grid grid-cols-4 gap-2 pt-1">
+                  {[
+                    { label: 'Small', size: 11, desc: 'Compact' },
+                    { label: 'Medium', size: 13, desc: 'Default' },
+                    { label: 'Large', size: 15, desc: 'High Legibility' },
+                    { label: 'Extra Large', size: 18, desc: 'Ultra Clear' },
+                  ].map((p) => {
+                    const isSelected = hudFontSize === p.size;
+                    return (
+                      <button
+                        key={p.size}
+                        type="button"
+                        onClick={() => handleHudFontSizeChange(p.size)}
+                        className={`flex flex-col items-center justify-center rounded-lg border py-2 px-1 transition-all ${
+                          isSelected
+                            ? 'border-blue-500 bg-blue-600/20 text-white shadow-md shadow-blue-950/30'
+                            : 'border-[#282a32] bg-[#141518] text-slate-400 hover:border-slate-600 hover:text-slate-200'
+                        }`}
+                      >
+                        <span className="text-xs font-semibold">{p.label}</span>
+                        <span className="text-[10px] opacity-75 font-mono">{p.size}px</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Slider for fine adjustment */}
+                <div className="flex items-center gap-3 pt-2">
+                  <span className="text-[11px] text-slate-400 font-mono">10px</span>
+                  <input
+                    type="range"
+                    min="10"
+                    max="22"
+                    step="1"
+                    value={hudFontSize}
+                    onChange={(e) => handleHudFontSizeChange(parseInt(e.target.value, 10))}
+                    className="flex-1 accent-blue-500 h-1.5 bg-[#282a32] rounded-lg cursor-pointer"
+                  />
+                  <span className="text-[11px] text-slate-400 font-mono">22px</span>
+                </div>
+
+                {/* Live Preview Box */}
+                <div className="mt-2 rounded-lg border border-white/10 bg-black/40 p-3 space-y-1">
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">HUD Answer Preview:</span>
+                  <div
+                    className="text-slate-100 font-normal leading-relaxed select-none"
+                    style={{ fontSize: `${hudFontSize}px` }}
+                  >
+                    “Basically, `@RequestParam` reads values directly from the query string and binds them to controller parameters. By default it is required, but I make it optional with `required = false`.”
+                  </div>
                 </div>
               </div>
             </div>
