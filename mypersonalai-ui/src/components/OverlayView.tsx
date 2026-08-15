@@ -36,7 +36,7 @@ interface OverlayViewProps {
 
 export function OverlayView({ provider: initialProvider, onClose }: OverlayViewProps) {
   const [provider, setProvider] = useState(() => {
-    return initialProvider || localStorage.getItem('mypersonalai_default_provider') || 'GEMINI';
+    return initialProvider || localStorage.getItem('crackit_default_provider') || localStorage.getItem('mypersonalai_default_provider') || 'GEMINI';
   });
   const [promptText, setPromptText] = useState('');
   const [streamedText, setStreamedText] = useState('');
@@ -236,8 +236,8 @@ export function OverlayView({ provider: initialProvider, onClose }: OverlayViewP
     setStreamedText('');
     setError(null);
 
-    const activeProvider = provider || localStorage.getItem('mypersonalai_default_provider') || 'GEMINI';
-    let savedModel = localStorage.getItem(`mypersonalai_model_${activeProvider}`);
+    const activeProvider = provider || localStorage.getItem('crackit_default_provider') || localStorage.getItem('mypersonalai_default_provider') || 'GEMINI';
+    let savedModel = localStorage.getItem(`crackit_model_${activeProvider}`) || localStorage.getItem(`mypersonalai_model_${activeProvider}`);
     if (!savedModel || savedModel.includes('2.5') || savedModel.includes('1.5')) {
       savedModel = activeProvider === 'GEMINI' ? 'gemini-3.7-flash' : activeProvider === 'GROQ' ? 'llama-3.3-70b-versatile' : activeProvider === 'ANTHROPIC' ? 'claude-sonnet-4.6' : 'gpt-4o';
     }
@@ -422,7 +422,7 @@ export function OverlayView({ provider: initialProvider, onClose }: OverlayViewP
             value={provider}
             onChange={(e) => {
               setProvider(e.target.value);
-              localStorage.setItem('mypersonalai_default_provider', e.target.value);
+              localStorage.setItem('crackit_default_provider', e.target.value);
             }}
             className="rounded bg-black/50 px-1.5 py-0.5 text-[9px] font-medium text-slate-200 border border-white/10 outline-none hover:bg-slate-800 cursor-pointer"
           >

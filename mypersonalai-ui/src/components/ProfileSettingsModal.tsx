@@ -133,14 +133,14 @@ const STAR_TEMPLATES = [
 export function ProfileSettingsModal({ isOpen, onClose, onCredentialsUpdated }: ProfileSettingsModalProps) {
   const [activeTab, setActiveTab] = useState<'api_keys' | 'profile' | 'star' | 'resume' | 'audio_screen' | 'guide'>('api_keys');
   const [defaultProvider, setDefaultProvider] = useState<CredentialProvider>(() => {
-    return (localStorage.getItem('mypersonalai_default_provider') as CredentialProvider) || 'GEMINI';
+    return (localStorage.getItem('crackit_default_provider') as CredentialProvider) || (localStorage.getItem('mypersonalai_default_provider') as CredentialProvider) || 'GEMINI';
   });
   const [selectedModels, setSelectedModels] = useState<Record<CredentialProvider, string>>(() => {
     return {
-      GEMINI: localStorage.getItem('mypersonalai_model_GEMINI') || 'gemini-3.7-flash',
-      GROQ: localStorage.getItem('mypersonalai_model_GROQ') || 'llama-3.3-70b-versatile',
-      OPENAI: localStorage.getItem('mypersonalai_model_OPENAI') || 'gpt-4o',
-      ANTHROPIC: localStorage.getItem('mypersonalai_model_ANTHROPIC') || 'claude-sonnet-4.6',
+      GEMINI: localStorage.getItem('crackit_model_GEMINI') || localStorage.getItem('mypersonalai_model_GEMINI') || 'gemini-3.7-flash',
+      GROQ: localStorage.getItem('crackit_model_GROQ') || localStorage.getItem('mypersonalai_model_GROQ') || 'llama-3.3-70b-versatile',
+      OPENAI: localStorage.getItem('crackit_model_OPENAI') || localStorage.getItem('mypersonalai_model_OPENAI') || 'gpt-4o',
+      ANTHROPIC: localStorage.getItem('crackit_model_ANTHROPIC') || localStorage.getItem('mypersonalai_model_ANTHROPIC') || 'claude-sonnet-4.6',
     };
   });
 
@@ -156,7 +156,7 @@ export function ProfileSettingsModal({ isOpen, onClose, onCredentialsUpdated }: 
   });
 
   const [selectedSttModel, setSelectedSttModel] = useState<string>(() => {
-    return localStorage.getItem('mypersonalai_stt_model') || 'whisper-large-v3-turbo';
+    return localStorage.getItem('crackit_stt_model') || localStorage.getItem('mypersonalai_stt_model') || 'whisper-large-v3-turbo';
   });
 
   const [isDragging, setIsDragging] = useState(false);
@@ -314,22 +314,22 @@ export function ProfileSettingsModal({ isOpen, onClose, onCredentialsUpdated }: 
   const handleModelChange = (provider: CredentialProvider, modelId: string) => {
     const next = { ...selectedModels, [provider]: modelId };
     setSelectedModels(next);
-    localStorage.setItem(`mypersonalai_model_${provider}`, modelId);
+    localStorage.setItem(`crackit_model_${provider}`, modelId);
   };
 
   const handleSttModelChange = (modelId: string) => {
     setSelectedSttModel(modelId);
-    localStorage.setItem('mypersonalai_stt_model', modelId);
+    localStorage.setItem('crackit_stt_model', modelId);
     const m = AUDIO_STT_MODELS.find((item) => item.id === modelId);
     if (m) {
-      localStorage.setItem('mypersonalai_stt_provider', m.provider);
+      localStorage.setItem('crackit_stt_provider', m.provider);
     }
   };
 
   const handleDefaultProviderChange = (provider: CredentialProvider) => {
     setDefaultProvider(provider);
-    localStorage.setItem('mypersonalai_default_provider', provider);
-    localStorage.setItem('mypersonalai_primary_provider', provider);
+    localStorage.setItem('crackit_default_provider', provider);
+    localStorage.setItem('crackit_primary_provider', provider);
   };
 
   const parsePdfContent = async (file: File): Promise<string> => {

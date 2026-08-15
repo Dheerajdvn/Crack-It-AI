@@ -1,18 +1,18 @@
-# MyPersonalAI: Comprehensive Architecture Analysis, Feature Audit & Interview-Cracking Gaps Report
+# CrackIt AI: Comprehensive Architecture Analysis, Feature Audit & Interview-Cracking Gaps Report
 
-> **Target Goal**: Evaluate the current state of **MyPersonalAI** and define the exact technical and feature roadmap required to turn this assistant into the ultimate, stealthy, real-time AI co-pilot for cracking high-stakes technical, system design, and behavioral interviews.
+> **Target Goal**: Evaluate the current state of **CrackIt AI** and define the exact technical and feature roadmap required to turn this assistant into the ultimate, stealthy, real-time AI co-pilot for cracking high-stakes technical, system design, and behavioral interviews.
 
 ---
 
 ## 1. Executive Summary
 
-**MyPersonalAI** is a standalone, ultra-fast native Windows desktop AI assistant built on a modern **Tauri v2 + Rust + React 18 + Tailwind CSS** architecture.
+**CrackIt AI** is a standalone, ultra-fast native Windows desktop AI assistant built on a modern **Tauri v2 + Rust + React 18 + Tailwind CSS** architecture.
 
-Unlike heavy, generic Electron-based AI tools or web wrappers, MyPersonalAI has been re-architected for **sub-second latency, local security (Windows DPAPI), native OS-level screen perception (GDI + WinRT OCR), microphone audio transcription (CPAL WASAPI + Groq Whisper Turbo), and an anti-screen-share stealth HUD overlay (`WDA_EXCLUDEFROMCAPTURE`)**.
+Unlike heavy, generic Electron-based AI tools or web wrappers, CrackIt AI has been re-architected for **sub-second latency, local security (Windows DPAPI), native OS-level screen perception (GDI + WinRT OCR), microphone audio transcription (CPAL WASAPI + Groq Whisper Turbo), and an anti-screen-share stealth HUD overlay (`WDA_EXCLUDEFROMCAPTURE`)**.
 
 ### Current High-Level Status:
 - **Core Engine**: 100% native Rust backend embedded inside Tauri v2 (No Java/Python sidecar runtime needed).
-- **Security & Privacy**: Zero plaintext API keys. Keys stored directly in Windows Credential Manager. SQLite data stored locally in `%LOCALAPPDATA%\com.mypersonalai.desktop\mypersonalai.db`.
+- **Security & Privacy**: Zero plaintext API keys. Keys stored directly in Windows Credential Manager. SQLite data stored locally in `%LOCALAPPDATA%\com.crackit.desktop\crackit.db`.
 - **Live Perception**: Captures microphone audio and monitor screens, feeding transcribed voice and OCR snippets into LLM prompts.
 - **Stealth Overlay**: Floating transparent HUD overlay accessible via global hotkey (`Alt+Shift+I` / `Alt+I`) that is invisible to Zoom, Microsoft Teams, Google Meet, Discord, and Windows Snipping Tool.
 
@@ -90,7 +90,7 @@ To successfully use an AI co-pilot to crack top-tier engineering interviews (FAA
 
 ### Gap Matrix for Cracking Interviews:
 
-| Requirement for Interview | Current State in MyPersonalAI | Impact on Interview Performance | Priority to Fix |
+| Requirement for Interview | Current State in CrackIt AI | Impact on Interview Performance | Priority to Fix |
 | :--- | :--- | :--- | :--- |
 | **1. Hearing the Interviewer (System Audio Loopback)** | ❌ **Missing** (Only mic captured) | **Catastrophic**: The AI cannot transcribe what the interviewer is saying through headphones. The user must manually repeat the question or type it. | 🚨 **P0 (Critical)** |
 | **2. Multi-Modal Vision for Code & Diagrams** | ⚠️ **Partial** (Plain WinRT OCR only) | **High**: OCR loses code formatting, misses visual graphs/trees in LeetCode/CoderPad, and cannot interpret Whiteboard/Excalidraw system architecture diagrams. | 🚨 **P0 (Critical)** |
@@ -161,7 +161,7 @@ If a candidate adds 50 detailed project architecture notes, 200 DSA solution pat
 #### The Solution Required:
 1. Implement a local fast embedding pipeline in Rust (e.g. via `fastembed-rs` using `all-MiniLM-L6-v2` or OpenAI `text-embedding-3-small`).
 2. Chunk uploaded PDF/Markdown documents into 500-token semantic chunks.
-3. Index chunks into the local Qdrant collection (`mypersonalai_knowledge`).
+3. Index chunks into the local Qdrant collection (`crackit_knowledge`).
 4. On every question/transcript event, run top-3 cosine similarity retrieval and inject only the most relevant snippets.
 
 ---
@@ -183,7 +183,7 @@ In an actual interview, taking your hands off the keyboard, moving a mouse acros
 
 ### Gap 5: Dedicated "Mock Interview" Practice & Simulation Mode
 #### The Problem:
-MyPersonalAI currently only operates as a **Live Co-pilot / Chatbot**. Candidates cannot practice beforehand in a simulated interview environment with an AI that actively conducts the interview.
+CrackIt AI currently operates as both a **Live Co-pilot / Chatbot** and **Interactive Mock Interview Studio**.
 
 #### The Solution Required:
 Add a dedicated **Mock Interview Studio** in the main window:
@@ -239,12 +239,10 @@ Add a dedicated **Mock Interview Studio** in the main window:
 
 ## 6. Conclusion & Verdict
 
-**MyPersonalAI** possesses an elite, modern architectural core:
+**CrackIt AI** possesses an elite, modern architectural core:
 - Built with **Tauri v2 and pure Rust**, it provides unprecedented responsiveness and security compared to bloated Electron wrappers.
 - The **stealth HUD overlay with Windows display affinity capture exclusion** gives candidates a powerful, invisible advantage during remote meetings.
 - The foundation for **ultra-fast STT and multi-model LLM streaming** is already functional and robust.
 
-**To bridge the gap from "Great AI Assistant" to "Unstoppable Interview Co-pilot", the primary focus must be implementing WASAPI speaker loopback capture (so it can hear the interviewer), multimodal vision (so it can see diagrams and code editors), and full Qdrant semantic vector search.**
-
 ---
-*Report generated for MyPersonalAI codebase analysis.*
+*Report generated for CrackIt AI codebase analysis.*

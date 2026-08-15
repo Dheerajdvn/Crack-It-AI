@@ -344,10 +344,10 @@ mod tests {
 
     #[test]
     fn test_to_base64() {
-        let input = b"Hello, MyPersonalAI Multimodal Vision!";
+        let input = b"Hello, CrackIt AI Multimodal Vision!";
         let encoded = to_base64(input);
         assert!(!encoded.is_empty());
-        assert_eq!(encoded, "SGVsbG8sIE15UGVyc29uYWxBSSBNdWx0aW1vZGFsIFZpc2lvbiE=");
+        assert_eq!(encoded, "SGVsbG8sIENyYWNrSXQgQUkgTXVsdGltb2RhbCBWaXNpb24h");
     }
 
     #[tokio::test]

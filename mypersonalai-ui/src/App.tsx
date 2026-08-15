@@ -218,8 +218,8 @@ export default function App() {
     if (!api) return;
     setError(null);
     try {
-      const activeProvider = localStorage.getItem('mypersonalai_primary_provider') || 'GEMINI';
-      const activeModel = localStorage.getItem(`mypersonalai_model_${activeProvider}`) || 'gemini-3.7-flash';
+      const activeProvider = localStorage.getItem('crackit_primary_provider') || localStorage.getItem('mypersonalai_primary_provider') || 'GEMINI';
+      const activeModel = localStorage.getItem(`crackit_model_${activeProvider}`) || localStorage.getItem(`mypersonalai_model_${activeProvider}`) || 'gemini-3.7-flash';
       const created = await api.createConversation({
         title: 'New conversation',
         provider: activeProvider,
@@ -309,7 +309,7 @@ export default function App() {
   };
 
   if (isOverlayMode) {
-    const activeProvider = localStorage.getItem('mypersonalai_primary_provider') || 'GEMINI';
+    const activeProvider = localStorage.getItem('crackit_primary_provider') || localStorage.getItem('mypersonalai_primary_provider') || 'GEMINI';
     return <OverlayView provider={activeProvider} />;
   }
 

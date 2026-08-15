@@ -2,7 +2,7 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub const DEFAULT_COLLECTION: &str = "mypersonalai_knowledge";
+pub const DEFAULT_COLLECTION: &str = "crackit_knowledge";
 pub const VECTOR_DIMENSION: usize = 384;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

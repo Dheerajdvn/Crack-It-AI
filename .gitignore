@@ -12,7 +12,7 @@ mypersonalai-ui/dist/
 
 # Executables & logs
 *.exe
-MyPersonalAI.exe
+CrackIt AI.exe
 tauri-logs/
 *.log
 

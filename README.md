@@ -199,7 +199,7 @@ CrackIt AI integrates an embedded local **Qdrant vector engine** for instant sem
 
 ### How the RAG Pipeline Works:
 1. **Dynamic Sidecar Supervisor**: On application startup, `port_picker.rs` allocates an available dynamic port (e.g. `6333`+), and `process_manager.rs` launches `tools\qdrant.exe`.
-2. **Collection Initialization**: `qdrant_client.rs` ensures collection `mypersonalai_knowledge` exists configured with **Cosine distance** and **384-dimensional vectors**.
+2. **Collection Initialization**: `qdrant_client.rs` ensures collection `crackit_knowledge` exists configured with **Cosine distance** and **384-dimensional vectors**.
 3. **Dual Embedding Mode**:
    - *With OpenAI Key*: Uses `text-embedding-3-small` (dimension 384) for state-of-the-art semantic precision.
    - *Offline / Zero-Key Fallback*: Uses high-entropy local 384-dimensional semantic bigram hash embeddings with L2 normalization.
