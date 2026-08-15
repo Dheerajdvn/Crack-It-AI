@@ -7,6 +7,7 @@ import {
   Check,
   Copy,
   Eye,
+  GripHorizontal,
   Headphones,
   HelpCircle,
   Layers,
@@ -26,6 +27,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { listen } from '@tauri-apps/api/event';
 import type { AudioCaptureStatus } from '../types/chat';
 
@@ -292,14 +294,11 @@ export function OverlayView({ provider: initialProvider, onClose }: OverlayViewP
     if (target.closest('button, input, textarea, select, a, [role="button"]')) {
       return;
     }
-    void (async () => {
-      try {
-        const { getCurrentWindow } = await import('@tauri-apps/api/window');
-        await getCurrentWindow().startDragging();
-      } catch (err) {
-        console.error('[Overlay] Error dragging window:', err);
-      }
-    })();
+    try {
+      void getCurrentWindow().startDragging();
+    } catch (err) {
+      console.error('[Overlay] Error dragging window:', err);
+    }
   };
 
   const currentOpacity = opacityLevels[opacityMode];
@@ -321,11 +320,23 @@ export function OverlayView({ provider: initialProvider, onClose }: OverlayViewP
         cursor: 'default',
       }}
     >
-      {/* 1. Ultra-Compact Top Header Bar (Height ~28px) */}
+      {/* 0. Dedicated Drag Handle Grip Bar (Click & drag anywhere here to move HUD) */}
+      <div
+        data-tauri-drag-region
+        onMouseDown={handleHeaderMouseDown}
+        className="w-full h-4 bg-black/60 hover:bg-white/10 flex items-center justify-center cursor-grab active:cursor-grabbing border-b border-white/5 select-none transition-colors shrink-0 group"
+        title="Click and drag to move HUD anywhere on your screen"
+      >
+        <div data-tauri-drag-region className="w-14 h-1.5 bg-white/25 group-hover:bg-blue-400/80 rounded-full transition-all flex items-center justify-center">
+          <GripHorizontal size={10} className="text-transparent group-hover:text-white/80" />
+        </div>
+      </div>
+
+      {/* 1. Ultra-Compact Controls Header Bar (Height ~28px) */}
       <header
         data-tauri-drag-region
         onMouseDown={handleHeaderMouseDown}
-        className="flex h-7 items-center justify-between px-2.5 bg-black/40 border-b border-white/10 cursor-default shrink-0 gap-1.5 overflow-x-auto scrollbar-none"
+        className="flex h-7 items-center justify-between px-2.5 bg-black/40 border-b border-white/10 cursor-grab active:cursor-grabbing shrink-0 gap-1.5 overflow-x-auto scrollbar-none"
       >
         {/* Left Toggles: Stealth, Loopback, Mic, Screen, Auto */}
         <div data-tauri-drag-region className="flex items-center gap-1 shrink-0">
