@@ -1,19 +1,50 @@
+use windows::core::HSTRING;
+use windows::Globalization::Language;
 use windows::Graphics::Imaging::SoftwareBitmap;
 use windows::Media::Ocr::OcrEngine;
 
 pub struct OcrEngineWrapper;
 
 impl OcrEngineWrapper {
-    /// Checks if Windows native WinRT OCR is supported for the current user language.
+    /// Checks if Windows native WinRT OCR is supported for the current user language or standard fallback.
     pub fn is_ocr_supported() -> bool {
-        OcrEngine::TryCreateFromUserProfileLanguages().is_ok()
+        if OcrEngine::TryCreateFromUserProfileLanguages().is_ok() {
+            return true;
+        }
+        if let Ok(lang) = Language::CreateLanguage(&HSTRING::from("en-US")) {
+            if OcrEngine::IsLanguageSupported(&lang).unwrap_or(false) {
+                return true;
+            }
+        }
+        false
     }
 
-    /// Extracts recognized text from a WinRT SoftwareBitmap image buffer.
+    /// Safely gets or creates an OCR engine with fallbacks.
+    fn get_engine() -> Result<OcrEngine, String> {
+        if let Ok(engine) = OcrEngine::TryCreateFromUserProfileLanguages() {
+            return Ok(engine);
+        }
+
+        // Fallback 1: Try en-US
+        if let Ok(lang) = Language::CreateLanguage(&HSTRING::from("en-US")) {
+            if let Ok(engine) = OcrEngine::TryCreateFromLanguage(&lang) {
+                return Ok(engine);
+            }
+        }
+
+        // Fallback 2: Try en-GB
+        if let Ok(lang) = Language::CreateLanguage(&HSTRING::from("en-GB")) {
+            if let Ok(engine) = OcrEngine::TryCreateFromLanguage(&lang) {
+                return Ok(engine);
+            }
+        }
+
+        Err("No supported Windows OCR language found. Please ensure Windows English Language Pack is installed.".to_string())
+    }
+
+    /// Extracts recognized text from a WinRT SoftwareBitmap image buffer safely.
     pub fn extract_text_from_bitmap(bitmap: &SoftwareBitmap) -> Result<String, String> {
-        println!("[OCR] OCR engine initialization");
-        let engine = OcrEngine::TryCreateFromUserProfileLanguages()
-            .map_err(|e| format!("Failed to create WinRT OcrEngine for user profile languages (verify Windows OCR language pack is installed): {}", e))?;
+        let engine = Self::get_engine()?;
 
         let async_op = engine
             .RecognizeAsync(bitmap)
@@ -28,8 +59,6 @@ impl OcrEngineWrapper {
             .map_err(|e| format!("Failed to extract OCR text: {}", e))?;
 
         let text_str = text.to_string();
-        println!("[OCR] OCR completed");
-        println!("[OCR] extracted text length: {} chars", text_str.len());
         Ok(text_str)
     }
 }

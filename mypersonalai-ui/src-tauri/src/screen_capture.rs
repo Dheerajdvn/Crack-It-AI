@@ -9,8 +9,7 @@ use windows_sys::Win32::Graphics::Gdi::{
     ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, SRCCOPY,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetDesktopWindow, GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN, SM_CXVIRTUALSCREEN,
-    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    GetDesktopWindow, GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -198,9 +197,45 @@ pub fn to_base64(data: &[u8]) -> String {
     result
 }
 
+struct ComGuard(bool);
+
+impl ComGuard {
+    fn new() -> Self {
+        unsafe {
+            let hr = windows_sys::Win32::System::Com::CoInitializeEx(
+                std::ptr::null_mut(),
+                windows_sys::Win32::System::Com::COINIT_MULTITHREADED as u32,
+            );
+            ComGuard(hr == 0 || hr == 1)
+        }
+    }
+}
+
+impl Drop for ComGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe {
+                windows_sys::Win32::System::Com::CoUninitialize();
+            }
+        }
+    }
+}
+
 /// Captures the primary monitor screen via GDI BitBlt, encodes to JPEG, and runs WinRT OCR.
-/// Returns (extracted_text, jpeg_base64) or error.
+/// Returns (extracted_text, jpeg_base64) or error without ever panicking.
 pub fn capture_screen_with_image() -> Result<(String, String), String> {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _com = ComGuard::new();
+        capture_screen_internal()
+    }));
+
+    match result {
+        Ok(res) => res,
+        Err(_) => Err("Screen capture recovered from unexpected system exception".to_string()),
+    }
+}
+
+fn capture_screen_internal() -> Result<(String, String), String> {
     unsafe {
         let hwnd = GetDesktopWindow();
         let hdc_screen = GetDC(hwnd);
@@ -208,18 +243,20 @@ pub fn capture_screen_with_image() -> Result<(String, String), String> {
             return Err("Failed to get desktop DC".into());
         }
 
-        let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
-        let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
-        let mut width = GetSystemMetrics(SM_CXVIRTUALSCREEN);
-        let mut height = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        // Get primary screen dimensions and clamp to max 2560x1440 for WinRT OCR limit safety
+        let mut width = GetSystemMetrics(SM_CXSCREEN);
+        let mut height = GetSystemMetrics(SM_CYSCREEN);
         if width <= 0 || height <= 0 {
-            width = GetSystemMetrics(SM_CXSCREEN);
-            height = GetSystemMetrics(SM_CYSCREEN);
+            width = 1920;
+            height = 1080;
         }
 
-        if width <= 0 || height <= 0 {
-            ReleaseDC(hwnd, hdc_screen);
-            return Err(format!("Invalid screen dimensions: {}x{}", width, height));
+        // Clamp width & height to stay safely within WinRT OcrEngine max dimension (2600 px)
+        if width > 2560 {
+            width = 2560;
+        }
+        if height > 1440 {
+            height = 1440;
         }
 
         let mem_dc = CreateCompatibleDC(hdc_screen);
@@ -236,7 +273,7 @@ pub fn capture_screen_with_image() -> Result<(String, String), String> {
         }
 
         let old_bitmap = SelectObject(mem_dc, mem_bitmap as _);
-        let blt_result = BitBlt(mem_dc, 0, 0, width, height, hdc_screen, vx, vy, SRCCOPY);
+        let blt_result = BitBlt(mem_dc, 0, 0, width, height, hdc_screen, 0, 0, SRCCOPY);
         if blt_result == 0 {
             SelectObject(mem_dc, old_bitmap);
             DeleteObject(mem_bitmap as _);
@@ -267,7 +304,7 @@ pub fn capture_screen_with_image() -> Result<(String, String), String> {
             DIB_RGB_COLORS,
         );
 
-        // Cleanup GDI resources
+        // Always clean up GDI resources
         SelectObject(mem_dc, old_bitmap);
         DeleteObject(mem_bitmap as _);
         DeleteDC(mem_dc);
