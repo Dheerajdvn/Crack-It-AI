@@ -742,6 +742,67 @@ pub fn run() {
                 let _ = app.global_shortcut().register(sc_alt_i);
             }
 
+            // Create System Tray Menu & Tray Icon (Lives in Windows Notification Overflow / Hidden Icons area)
+            use tauri::menu::{Menu, MenuItem};
+            use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+
+            let show_main = MenuItem::with_id(app, "show_main", "Show / Hide Workspace", true, None::<&str>)?;
+            let toggle_hud = MenuItem::with_id(app, "toggle_hud", "Toggle Stealth HUD (Alt+I)", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Quit CrackIt AI", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show_main, &toggle_hud, &quit])?;
+
+            let mut tray_builder = TrayIconBuilder::new()
+                .tooltip("CrackIt AI - Stealth Interview Co-pilot")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| {
+                    match event.id.as_ref() {
+                        "show_main" => {
+                            if let Some(win) = app.get_webview_window("main") {
+                                if win.is_visible().unwrap_or(false) {
+                                    let _ = win.hide();
+                                } else {
+                                    let _ = win.show();
+                                    let _ = win.set_focus();
+                                }
+                            }
+                        }
+                        "toggle_hud" => {
+                            if let Some(state) = app.try_state::<AppState>() {
+                                let _ = state.overlay_manager.toggle_overlay(app);
+                            }
+                        }
+                        "quit" => {
+                            app.exit(0);
+                        }
+                        _ => {}
+                    }
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        let app = tray.app_handle();
+                        if let Some(win) = app.get_webview_window("main") {
+                            if win.is_visible().unwrap_or(false) {
+                                let _ = win.hide();
+                            } else {
+                                let _ = win.show();
+                                let _ = win.set_focus();
+                            }
+                        }
+                    }
+                });
+
+            if let Some(icon) = app.default_window_icon() {
+                tray_builder = tray_builder.icon(icon.clone());
+            }
+
+            let _ = tray_builder.build(app)?;
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

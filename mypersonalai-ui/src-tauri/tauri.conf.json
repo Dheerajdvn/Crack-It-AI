@@ -17,7 +17,8 @@
         "width": 1100,
         "height": 720,
         "resizable": true,
-        "fullscreen": false
+        "fullscreen": false,
+        "skipTaskbar": true
       },
       {
         "label": "overlay",
@@ -29,7 +30,8 @@
         "transparent": true,
         "alwaysOnTop": true,
         "resizable": true,
-        "visible": false
+        "visible": false,
+        "skipTaskbar": true
       }
     ],
     "security": {
