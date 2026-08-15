@@ -8,13 +8,15 @@ Built on a native **Tauri v2 + Rust + React 18 + Windows DPAPI** architecture, C
 
 ## 💾 Instant Download & Installation (Windows 10 / 11)
 
-| Package | Type | Direct Download Link |
+| Package | Format | Direct Download Link |
 | :--- | :--- | :--- |
-| 🚀 **CrackIt AI Installer (Recommended)** | NSIS Full Setup `.exe` | [**⬇️ Download CrackIt AI Setup.exe**](https://github.com/Dheerajdvn/Crack-It-AI/raw/main/CrackIt%20AI%20Setup.exe) |
-| ⚡ **CrackIt AI Portable Binary** | Standalone `.exe` | [**⬇️ Download CrackIt AI.exe**](https://github.com/Dheerajdvn/Crack-It-AI/raw/main/CrackIt%20AI.exe) |
+| 🚀 **CrackIt AI Setup Installer** | Windows NSIS Setup (`.exe`) | [**⬇️ Download CrackIt AI Setup.exe**](https://github.com/Dheerajdvn/Crack-It-AI/raw/main/CrackIt%20AI%20Setup.exe) |
 
 > [!TIP]
-> **Zero Configuration Required**: Download and double-click `CrackIt AI Setup.exe`. Launch the app, configure your preferred API key in **Credentials** (e.g. Gemini, Groq, OpenAI, or Anthropic), and start using the AI Co-Pilot immediately!
+> **Quick Start**:
+> 1. Download and run [**`CrackIt AI Setup.exe`**](https://github.com/Dheerajdvn/Crack-It-AI/raw/main/CrackIt%20AI%20Setup.exe).
+> 2. Open the app and enter your preferred API key in **Credentials** (Google Gemini, Groq, OpenAI, or Anthropic).
+> 3. Press **`Alt + I`** anytime to launch the Stealth HUD Co-Pilot!
 
 ---
 
