@@ -9,7 +9,8 @@ use windows_sys::Win32::Graphics::Gdi::{
     ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, SRCCOPY,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetDesktopWindow, GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN,
+    GetDesktopWindow, GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN, SM_CXVIRTUALSCREEN,
+    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -207,8 +208,15 @@ pub fn capture_screen_with_image() -> Result<(String, String), String> {
             return Err("Failed to get desktop DC".into());
         }
 
-        let width = GetSystemMetrics(SM_CXSCREEN);
-        let height = GetSystemMetrics(SM_CYSCREEN);
+        let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        let mut width = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+        let mut height = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        if width <= 0 || height <= 0 {
+            width = GetSystemMetrics(SM_CXSCREEN);
+            height = GetSystemMetrics(SM_CYSCREEN);
+        }
+
         if width <= 0 || height <= 0 {
             ReleaseDC(hwnd, hdc_screen);
             return Err(format!("Invalid screen dimensions: {}x{}", width, height));
@@ -228,7 +236,7 @@ pub fn capture_screen_with_image() -> Result<(String, String), String> {
         }
 
         let old_bitmap = SelectObject(mem_dc, mem_bitmap as _);
-        let blt_result = BitBlt(mem_dc, 0, 0, width, height, hdc_screen, 0, 0, SRCCOPY);
+        let blt_result = BitBlt(mem_dc, 0, 0, width, height, hdc_screen, vx, vy, SRCCOPY);
         if blt_result == 0 {
             SelectObject(mem_dc, old_bitmap);
             DeleteObject(mem_bitmap as _);

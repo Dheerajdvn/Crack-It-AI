@@ -43,13 +43,20 @@ impl SttEngineWrapper {
 
     /// Performs Cloud Speech-to-Text transcription on an in-memory PCM sample buffer.
     pub fn transcribe_audio_pcm(&self, pcm_samples: &[f32], sample_rate: u32, api_key: &str) -> Result<String, String> {
+        self.transcribe_audio_pcm_with_prompt(pcm_samples, sample_rate, api_key, None)
+    }
+
+    /// Performs Cloud Speech-to-Text transcription with optional prompt context for continuous speech continuation.
+    pub fn transcribe_audio_pcm_with_prompt(
+        &self,
+        pcm_samples: &[f32],
+        sample_rate: u32,
+        api_key: &str,
+        prompt_context: Option<&str>,
+    ) -> Result<String, String> {
         if pcm_samples.is_empty() {
             return Ok(String::new());
         }
-
-        // We skip the whole-buffer RMS check because the audio_capture/lib loop 
-        // already guarantees there was VAD speech before triggering this.
-        // A whole-buffer check would unfairly dilute short speech with silence padding.
 
         if api_key.trim().is_empty() {
             return Err("Groq API key is missing. Please configure it in the Settings panel.".to_string());
@@ -119,10 +126,17 @@ impl SttEngineWrapper {
         // Check whether this is an OpenAI key (starts with sk-) or Groq key (starts with gsk_)
         let is_openai = api_key.starts_with("sk-proj-") || (api_key.starts_with("sk-") && !api_key.starts_with("gsk_"));
         
-        let (endpoint, model_name) = if is_openai {
+        let (endpoint, default_model) = if is_openai {
             ("https://api.openai.com/v1/audio/transcriptions", "whisper-1")
         } else {
             ("https://api.groq.com/openai/v1/audio/transcriptions", "whisper-large-v3-turbo")
+        };
+
+        let selected_model = if is_openai {
+            "whisper-1"
+        } else {
+            // Groq models: whisper-large-v3-turbo, whisper-large-v3, distil-whisper-large-v3-en
+            default_model
         };
 
         // Post to API
@@ -132,10 +146,22 @@ impl SttEngineWrapper {
             .mime_str("audio/wav")
             .map_err(|e| e.to_string())?;
             
-        let form = multipart::Form::new()
-            .text("model", model_name)
+        let mut form = multipart::Form::new()
+            .text("model", selected_model)
             .text("language", "en")
             .part("file", part);
+
+        if let Some(ctx) = prompt_context {
+            if !ctx.trim().is_empty() {
+                // Pass last ~200 chars to Whisper prompt for continuation context
+                let prompt_str = if ctx.len() > 200 {
+                    &ctx[ctx.len() - 200..]
+                } else {
+                    ctx
+                };
+                form = form.text("prompt", prompt_str.to_string());
+            }
+        }
 
         let res = client.post(endpoint)
             .bearer_auth(api_key.trim())
@@ -152,7 +178,30 @@ impl SttEngineWrapper {
         let parsed: GroqWhisperResponse = res.json().map_err(|e| format!("JSON parse error: {}", e))?;
         
         let mut trimmed = parsed.text.trim().to_string();
-        trimmed = trimmed.replace("[BLANK_AUDIO]", "").replace("[Silence]", "").trim().to_string();
+        
+        // Comprehensive Whisper silence artifact and hallucination filtering
+        let artifacts = [
+            "[BLANK_AUDIO]",
+            "[Silence]",
+            "[Music]",
+            "[Applause]",
+            "[Laughter]",
+            "Thank you for watching.",
+            "Thank you for watching",
+            "Thanks for watching.",
+            "Thanks for watching",
+            "Please subscribe.",
+            "Please subscribe",
+            "Subtitles by",
+            "Subtitle by",
+        ];
+        for art in &artifacts {
+            trimmed = trimmed.replace(art, "").trim().to_string();
+        }
+        
+        if trimmed == "Thank you." || trimmed == "Thanks." || trimmed == "." {
+            trimmed.clear();
+        }
         
         println!("[STT] Transcription completed (length: {} chars)", trimmed.len());
         if !trimmed.is_empty() {

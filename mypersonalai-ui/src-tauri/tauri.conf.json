@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "MyPersonalAI",
+  "productName": "CrackIt AI",
   "version": "0.1.0",
-  "identifier": "com.mypersonalai.desktop",
+  "identifier": "com.crackit.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "MyPersonalAI Assistant",
+        "title": "CrackIt AI Assistant",
         "width": 1100,
         "height": 720,
         "resizable": true,
@@ -21,7 +21,7 @@
       },
       {
         "label": "overlay",
-        "title": "MyPersonalAI HUD Overlay",
+        "title": "CrackIt AI HUD Overlay",
         "url": "index.html#/overlay",
         "width": 520,
         "height": 380,

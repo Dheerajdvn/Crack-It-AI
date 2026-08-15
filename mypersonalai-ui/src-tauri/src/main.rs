@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    mypersonalai_desktop::run();
+    crackit_ai::run();
 }

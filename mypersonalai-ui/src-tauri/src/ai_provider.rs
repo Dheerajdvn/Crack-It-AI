@@ -1,9 +1,200 @@
 use eventsource_stream::Eventsource;
 use futures::StreamExt;
 use reqwest::Client;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::AppHandle;
 use tauri::Emitter;
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct FetchedModel {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+}
+
+pub async fn fetch_models_for_provider(provider: &str, api_key: &str) -> Result<Vec<FetchedModel>, String> {
+    let client = Client::new();
+    let norm = provider.trim().to_uppercase();
+
+    match norm.as_str() {
+        "GEMINI" | "GOOGLE" => {
+            let url = format!(
+                "https://generativelanguage.googleapis.com/v1beta/models?key={}",
+                api_key.trim()
+            );
+            let res = client
+                .get(&url)
+                .send()
+                .await
+                .map_err(|e| format!("Gemini API network error: {}", e))?;
+
+            if !res.status().is_success() {
+                let status = res.status();
+                let err = res.text().await.unwrap_or_default();
+                return Err(format!("Gemini API Error (HTTP {}): {}", status, err));
+            }
+
+            let data: Value = res.json().await.map_err(|e| format!("JSON parse error: {}", e))?;
+            let mut list = Vec::new();
+            if let Some(models) = data.get("models").and_then(|m| m.as_array()) {
+                for m in models {
+                    if let Some(name_raw) = m.get("name").and_then(|n| n.as_str()) {
+                        let id = name_raw.strip_prefix("models/").unwrap_or(name_raw).to_string();
+                        let supported_methods = m.get("supportedGenerationMethods").and_then(|s| s.as_array());
+                        let supports_generate = supported_methods.map_or(true, |methods| {
+                            methods.iter().any(|v| v.as_str() == Some("generateContent"))
+                        });
+                        if supports_generate && (id.starts_with("gemini-") || id.starts_with("learnlm")) {
+                            let display_name = m.get("displayName").and_then(|d| d.as_str()).unwrap_or(&id).to_string();
+                            let description = m.get("description").and_then(|d| d.as_str()).unwrap_or("").to_string();
+                            list.push(FetchedModel {
+                                id,
+                                name: display_name,
+                                description,
+                            });
+                        }
+                    }
+                }
+            }
+            if list.is_empty() {
+                // Fallback default list
+                return Ok(vec![
+                    FetchedModel { id: "gemini-3.7-flash".to_string(), name: "Gemini 3.7 Flash Medium".to_string(), description: "Flagship multimodal vision & reasoning (Recommended)".to_string() },
+                    FetchedModel { id: "gemini-3.6-flash".to_string(), name: "Gemini 3.6 Flash Medium".to_string(), description: "High-performance fast agentic inference".to_string() },
+                    FetchedModel { id: "gemini-3.5-flash".to_string(), name: "Gemini 3.5 Flash Medium".to_string(), description: "Sustained reasoning & coding tasks".to_string() },
+                    FetchedModel { id: "gemini-3.1-pro".to_string(), name: "Gemini 3.1 Pro Low".to_string(), description: "Frontier reasoning & system design".to_string() },
+                ]);
+            }
+            Ok(list)
+        }
+        "GROQ" => {
+            let res = client
+                .get("https://api.groq.com/openai/v1/models")
+                .bearer_auth(api_key.trim())
+                .send()
+                .await
+                .map_err(|e| format!("Groq API network error: {}", e))?;
+
+            if !res.status().is_success() {
+                let status = res.status();
+                let err = res.text().await.unwrap_or_default();
+                return Err(format!("Groq API Error (HTTP {}): {}", status, err));
+            }
+
+            let data: Value = res.json().await.map_err(|e| format!("JSON parse error: {}", e))?;
+            let mut list = Vec::new();
+            if let Some(models) = data.get("data").and_then(|m| m.as_array()) {
+                for m in models {
+                    if let Some(id) = m.get("id").and_then(|i| i.as_str()) {
+                        let is_active = m.get("active").and_then(|a| a.as_bool()).unwrap_or(true);
+                        if is_active {
+                            list.push(FetchedModel {
+                                id: id.to_string(),
+                                name: id.to_string(),
+                                description: format!("Groq LPU accelerated inference ({})", id),
+                            });
+                        }
+                    }
+                }
+            }
+            Ok(list)
+        }
+        "OPENAI" => {
+            let res = client
+                .get("https://api.openai.com/v1/models")
+                .bearer_auth(api_key.trim())
+                .send()
+                .await
+                .map_err(|e| format!("OpenAI API network error: {}", e))?;
+
+            if !res.status().is_success() {
+                let status = res.status();
+                let err = res.text().await.unwrap_or_default();
+                return Err(format!("OpenAI API Error (HTTP {}): {}", status, err));
+            }
+
+            let data: Value = res.json().await.map_err(|e| format!("JSON parse error: {}", e))?;
+            let mut list = Vec::new();
+            if let Some(models) = data.get("data").and_then(|m| m.as_array()) {
+                for m in models {
+                    if let Some(id) = m.get("id").and_then(|i| i.as_str()) {
+                        if id.starts_with("gpt-") || id.starts_with("o1") || id.starts_with("o3") || id.starts_with("o4") || id.starts_with("chatgpt") {
+                            list.push(FetchedModel {
+                                id: id.to_string(),
+                                name: id.to_string(),
+                                description: format!("OpenAI model ({})", id),
+                            });
+                        }
+                    }
+                }
+            }
+            // Sort gpt-4o / gpt-5 to the top
+            list.sort_by(|a, b| b.id.cmp(&a.id));
+            Ok(list)
+        }
+        "ANTHROPIC" | "CLAUDE" => {
+            Ok(vec![
+                FetchedModel {
+                    id: "claude-sonnet-4.6".to_string(),
+                    name: "Claude Sonnet 4.6 (Thinking)".to_string(),
+                    description: "Top-tier software architecture and nuanced reasoning".to_string(),
+                },
+                FetchedModel {
+                    id: "claude-opus-4.6".to_string(),
+                    name: "Claude Opus 4.6 (Thinking)".to_string(),
+                    description: "Frontier reasoning & complex coding".to_string(),
+                },
+                FetchedModel {
+                    id: "claude-3-5-sonnet-20241022".to_string(),
+                    name: "Claude 3.5 Sonnet v2".to_string(),
+                    description: "Precision code generation & writing".to_string(),
+                },
+                FetchedModel {
+                    id: "claude-3-5-haiku-20241022".to_string(),
+                    name: "Claude 3.5 Haiku".to_string(),
+                    description: "Ultra-fast responsive assistance".to_string(),
+                },
+            ])
+        }
+        _ => Err(format!("Unsupported provider for fetching models: {}", provider)),
+    }
+}
+
+pub fn normalize_gemini_model(model: &str) -> String {
+    let clean = model.trim().to_lowercase();
+    match clean.as_str() {
+        "gemini-3.7-flash" | "gemini-3.6-flash" | "gemini-3.5-flash" | "gemini-3.1-pro" => clean,
+        "gemini-2.5-flash" | "gemini-1.5-flash" | "gemini-flash" | "gemini-flash-latest" => "gemini-3.7-flash".to_string(),
+        "gemini-2.5-pro" | "gemini-1.5-pro" | "gemini-pro" | "gemini-pro-latest" => "gemini-3.1-pro".to_string(),
+        m if m.contains("pro") => "gemini-3.1-pro".to_string(),
+        _ => "gemini-3.7-flash".to_string(),
+    }
+}
+
+pub fn normalize_openai_model(model: &str) -> String {
+    let clean = model.trim().to_lowercase();
+    match clean.as_str() {
+        "gpt-5.4" | "gpt-4o" | "gpt-4o-mini" | "o3-mini" => clean,
+        _ => "gpt-4o".to_string(),
+    }
+}
+
+pub fn normalize_anthropic_model(model: &str) -> String {
+    let clean = model.trim().to_lowercase();
+    match clean.as_str() {
+        "claude-sonnet-4.6" | "claude-opus-4.6" | "claude-3-5-sonnet-20241022" | "claude-3-5-haiku-20241022" => clean,
+        _ => "claude-sonnet-4.6".to_string(),
+    }
+}
+
+pub fn normalize_groq_model(model: &str) -> String {
+    let clean = model.trim().to_lowercase();
+    match clean.as_str() {
+        "gpt-oss-120b" | "llama-3.3-70b-versatile" | "deepseek-r1-distill-llama-70b" | "mixtral-8x7b-32768" => clean,
+        _ => "llama-3.3-70b-versatile".to_string(),
+    }
+}
 
 pub async fn stream_openai_response(
     app_handle: AppHandle,
@@ -12,6 +203,7 @@ pub async fn stream_openai_response(
     messages: Vec<Value>,
 ) -> Result<String, String> {
     let client = Client::new();
+    let valid_model = normalize_openai_model(model);
 
     // Map messages with multimodal vision support
     let mut formatted_messages = Vec::new();
@@ -45,7 +237,7 @@ pub async fn stream_openai_response(
     }
 
     let payload = json!({
-        "model": model,
+        "model": valid_model,
         "messages": formatted_messages,
         "stream": true,
     });
@@ -104,9 +296,10 @@ pub async fn stream_groq_response(
     messages: Vec<Value>,
 ) -> Result<String, String> {
     let client = Client::new();
+    let valid_model = normalize_groq_model(model);
 
     let payload = json!({
-        "model": model,
+        "model": valid_model,
         "messages": messages,
         "stream": true,
     });
@@ -165,6 +358,7 @@ pub async fn stream_gemini_response(
     messages: Vec<Value>,
 ) -> Result<String, String> {
     let client = Client::new();
+    let valid_model = normalize_gemini_model(model);
 
     // Map messages to Gemini contents format with multimodal image support
     let mut contents = Vec::new();
@@ -204,7 +398,7 @@ pub async fn stream_gemini_response(
 
     let url = format!(
         "https://generativelanguage.googleapis.com/v1beta/models/{}:streamGenerateContent?alt=sse&key={}",
-        model, api_key
+        valid_model, api_key
     );
 
     let res = client
@@ -301,8 +495,9 @@ pub async fn stream_anthropic_response(
         }
     }
 
+    let valid_model = normalize_anthropic_model(model);
     let mut payload_map = serde_json::Map::new();
-    payload_map.insert("model".to_string(), json!(model));
+    payload_map.insert("model".to_string(), json!(valid_model));
     payload_map.insert("max_tokens".to_string(), json!(4096));
     payload_map.insert("messages".to_string(), json!(anthropic_messages));
     payload_map.insert("stream".to_string(), json!(true));

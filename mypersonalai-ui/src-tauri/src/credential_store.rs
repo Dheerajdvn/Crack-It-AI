@@ -1,6 +1,6 @@
 use keyring::Entry;
 
-const SERVICE_NAME: &str = "MyPersonalAI";
+const SERVICE_NAME: &str = "CrackItAI";
 
 pub fn normalize_provider(provider: &str) -> Result<String, String> {
     if provider.trim().is_empty() {
@@ -59,10 +59,21 @@ pub fn get_credential(provider: &str) -> Result<String, String> {
     let target = get_credential_target(provider)?;
     let entry = Entry::new(SERVICE_NAME, &target).map_err(|e| e.to_string())?;
 
-    entry.get_password().map_err(|e| match e {
-        keyring::Error::NoEntry => "Credential not found".to_string(),
-        _ => format!("Failed to retrieve credential: {}", e),
-    })
+    match entry.get_password() {
+        Ok(pwd) if !pwd.trim().is_empty() => Ok(pwd),
+        _ => {
+            // Fallback to legacy "MyPersonalAI" service name in Windows Credential Manager
+            if let Ok(legacy_entry) = Entry::new("MyPersonalAI", &target) {
+                if let Ok(legacy_pwd) = legacy_entry.get_password() {
+                    if !legacy_pwd.trim().is_empty() {
+                        let _ = entry.set_password(&legacy_pwd);
+                        return Ok(legacy_pwd);
+                    }
+                }
+            }
+            Err("Credential not found".to_string())
+        }
+    }
 }
 
 pub fn has_credential(provider: &str) -> bool {

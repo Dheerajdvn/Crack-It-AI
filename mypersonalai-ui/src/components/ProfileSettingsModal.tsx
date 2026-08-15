@@ -10,14 +10,15 @@ import {
   EyeOff,
   FileText,
   Headphones,
-  Info,
   KeyRound,
   Loader2,
   Mic,
   Monitor,
   Plus,
+  RefreshCw,
   Save,
   Trash2,
+  UploadCloud,
   User,
   X,
 } from 'lucide-react';
@@ -50,26 +51,59 @@ interface ProfileSettingsModalProps {
   onCredentialsUpdated?: () => void;
 }
 
+const AUDIO_STT_MODELS = [
+  {
+    id: 'whisper-large-v3-turbo',
+    provider: 'GROQ',
+    name: 'Groq Whisper Large v3 Turbo',
+    badge: 'Ultra-Fast (Sub-100ms)',
+    desc: 'Lightning speed transcription on Groq LPUs. Ideal for live interview calls.',
+  },
+  {
+    id: 'whisper-large-v3',
+    provider: 'GROQ',
+    name: 'Groq Whisper Large v3',
+    badge: 'Highest Accuracy',
+    desc: 'State-of-the-art transcription fidelity across technical coding terms & accents.',
+  },
+  {
+    id: 'distil-whisper-large-v3-en',
+    provider: 'GROQ',
+    name: 'Groq Distil-Whisper Large v3 EN',
+    badge: 'English Optimized',
+    desc: 'Distilled English-optimized speech recognition with minimal latency.',
+  },
+  {
+    id: 'whisper-1',
+    provider: 'OPENAI',
+    name: 'OpenAI Whisper-1',
+    badge: 'Official OpenAI',
+    desc: 'Official cloud transcription model with multilingual support across 99+ languages.',
+  },
+];
+
 const PROVIDER_MODELS: Record<CredentialProvider, { id: string; name: string; desc: string }[]> = {
   GEMINI: [
-    { id: 'gemini-3.7-flash', name: 'Gemini 3.7 Flash', desc: 'State-of-the-art multimodal vision & reasoning (Recommended)' },
-    { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', desc: 'Ultra-fast low latency inference' },
-    { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', desc: 'Deep architectural reasoning & system design' },
+    { id: 'gemini-3.7-flash', name: 'Gemini 3.7 Flash Medium', desc: 'State-of-the-art multimodal vision & fast reasoning (Recommended)' },
+    { id: 'gemini-3.6-flash', name: 'Gemini 3.6 Flash Medium', desc: 'High-performance fast agentic inference' },
+    { id: 'gemini-3.5-flash', name: 'Gemini 3.5 Flash Medium', desc: 'Sustained reasoning & coding tasks' },
+    { id: 'gemini-3.1-pro', name: 'Gemini 3.1 Pro Low', desc: 'Frontier reasoning & complex system design' },
   ],
   GROQ: [
+    { id: 'gpt-oss-120b', name: 'GPT-OSS 120B (Medium)', desc: 'Ultra-high speed open-weights model on Groq LPU' },
     { id: 'llama-3.3-70b-versatile', name: 'LLaMA 3.3 70B Versatile', desc: '300+ tokens/sec lightning speed (Ideal for Live Calls)' },
     { id: 'deepseek-r1-distill-llama-70b', name: 'DeepSeek R1 Distill 70B', desc: 'High-level mathematical & coding reasoning' },
     { id: 'mixtral-8x7b-32768', name: 'Mixtral 8x7B (32k)', desc: 'Large context window fast analysis' },
   ],
   OPENAI: [
-    { id: 'gpt-5.4', name: 'GPT-5.4', desc: 'Next-gen flagship multimodal intelligence' },
+    { id: 'gpt-5.4', name: 'GPT-5.4 Flagship', desc: 'Next-gen flagship multimodal intelligence' },
     { id: 'gpt-4o', name: 'GPT-4o (Omni)', desc: 'Flagship multimodal vision & reasoning' },
     { id: 'gpt-4o-mini', name: 'GPT-4o Mini', desc: 'Fast, lightweight and cost effective' },
   ],
   ANTHROPIC: [
-    { id: 'claude-sonnet-5', name: 'Claude Sonnet 5', desc: 'Top-tier code generation and architecture (Recommended)' },
-    { id: 'claude-3-5-sonnet-20241022', name: 'Claude 3.5 Sonnet v2', desc: 'Nuanced reasoning & precision writing' },
-    { id: 'claude-3-5-haiku-20241022', name: 'Claude 3.5 Haiku', desc: 'Ultra-responsive real-time assistance' },
+    { id: 'claude-sonnet-4.6', name: 'Claude Sonnet 4.6 (Thinking)', desc: 'Top-tier software architecture and nuanced reasoning' },
+    { id: 'claude-opus-4.6', name: 'Claude Opus 4.6 (Thinking)', desc: 'Complex reasoning & system design' },
+    { id: 'claude-3-5-sonnet-20241022', name: 'Claude 3.5 Sonnet v2', desc: 'Precision code generation & writing' },
   ],
 };
 
@@ -105,10 +139,28 @@ export function ProfileSettingsModal({ isOpen, onClose, onCredentialsUpdated }: 
     return {
       GEMINI: localStorage.getItem('mypersonalai_model_GEMINI') || 'gemini-3.7-flash',
       GROQ: localStorage.getItem('mypersonalai_model_GROQ') || 'llama-3.3-70b-versatile',
-      OPENAI: localStorage.getItem('mypersonalai_model_OPENAI') || 'gpt-5.4',
-      ANTHROPIC: localStorage.getItem('mypersonalai_model_ANTHROPIC') || 'claude-sonnet-5',
+      OPENAI: localStorage.getItem('mypersonalai_model_OPENAI') || 'gpt-4o',
+      ANTHROPIC: localStorage.getItem('mypersonalai_model_ANTHROPIC') || 'claude-sonnet-4.6',
     };
   });
+
+  const [dynamicModels, setDynamicModels] = useState<Record<CredentialProvider, { id: string; name: string; desc: string }[]>>(() => {
+    return PROVIDER_MODELS;
+  });
+
+  const [fetchingModels, setFetchingModels] = useState<Record<CredentialProvider, boolean>>({
+    GEMINI: false,
+    GROQ: false,
+    OPENAI: false,
+    ANTHROPIC: false,
+  });
+
+  const [selectedSttModel, setSelectedSttModel] = useState<string>(() => {
+    return localStorage.getItem('mypersonalai_stt_model') || 'whisper-large-v3-turbo';
+  });
+
+  const [isDragging, setIsDragging] = useState(false);
+  const [uploadMessage, setUploadMessage] = useState<string | null>(null);
 
   const [profile, setProfile] = useState<UserProfileData>({
     fullName: '',
@@ -144,7 +196,6 @@ export function ProfileSettingsModal({ isOpen, onClose, onCredentialsUpdated }: 
   const [error, setError] = useState<string | null>(null);
 
   // Audio settings
-  const [sttProvider, setSttProvider] = useState<'GROQ' | 'OPENAI'>('GROQ');
   const [ocrInterval, setOcrInterval] = useState('3');
 
   // API Credentials State
@@ -212,6 +263,31 @@ export function ProfileSettingsModal({ isOpen, onClose, onCredentialsUpdated }: 
     }
   };
 
+  const handleFetchModels = async (provider: CredentialProvider) => {
+    setFetchingModels((prev) => ({ ...prev, [provider]: true }));
+    setError(null);
+    try {
+      const key = apiKeys[provider].trim() || undefined;
+      const fetched = await invoke<{ id: string; name: string; description: string }[]>('fetch_provider_models', {
+        provider,
+        apiKey: key,
+      });
+      if (fetched && fetched.length > 0) {
+        const formatted = fetched.map((m) => ({ id: m.id, name: m.name, desc: m.description }));
+        setDynamicModels((prev) => ({ ...prev, [provider]: formatted }));
+        if (!fetched.some((m) => m.id === selectedModels[provider])) {
+          handleModelChange(provider, fetched[0].id);
+        }
+        setKeySavedMessage(`⚡ Live fetched ${fetched.length} models for ${provider}!`);
+        setTimeout(() => setKeySavedMessage(null), 3500);
+      }
+    } catch (err: any) {
+      setError(typeof err === 'string' ? err : `Failed to fetch models from ${provider}: ${err?.message || err}`);
+    } finally {
+      setFetchingModels((prev) => ({ ...prev, [provider]: false }));
+    }
+  };
+
   const handleSaveCredential = async (provider: CredentialProvider) => {
     const key = apiKeys[provider].trim();
     if (!key) return;
@@ -222,9 +298,12 @@ export function ProfileSettingsModal({ isOpen, onClose, onCredentialsUpdated }: 
       await invoke('save_provider_credential', { provider, apiKey: key });
       await loadCredentialsStatus();
       setApiKeys((prev) => ({ ...prev, [provider]: '' }));
-      setKeySavedMessage(`${provider} API key securely saved to Windows Credential Manager!`);
+      setKeySavedMessage(`${provider} API key securely saved! Fetching account models...`);
       setTimeout(() => setKeySavedMessage(null), 3000);
       if (onCredentialsUpdated) onCredentialsUpdated();
+
+      // Automatically fetch models for this provider
+      void handleFetchModels(provider);
     } catch (err) {
       setError(typeof err === 'string' ? err : `Failed to save ${provider} API key`);
     } finally {
@@ -238,9 +317,87 @@ export function ProfileSettingsModal({ isOpen, onClose, onCredentialsUpdated }: 
     localStorage.setItem(`mypersonalai_model_${provider}`, modelId);
   };
 
+  const handleSttModelChange = (modelId: string) => {
+    setSelectedSttModel(modelId);
+    localStorage.setItem('mypersonalai_stt_model', modelId);
+    const m = AUDIO_STT_MODELS.find((item) => item.id === modelId);
+    if (m) {
+      localStorage.setItem('mypersonalai_stt_provider', m.provider);
+    }
+  };
+
   const handleDefaultProviderChange = (provider: CredentialProvider) => {
     setDefaultProvider(provider);
     localStorage.setItem('mypersonalai_default_provider', provider);
+    localStorage.setItem('mypersonalai_primary_provider', provider);
+  };
+
+  const parsePdfContent = async (file: File): Promise<string> => {
+    try {
+      const buffer = await file.arrayBuffer();
+      const uint8 = new Uint8Array(buffer);
+      const textDecoder = new TextDecoder('utf-8');
+      const raw = textDecoder.decode(uint8);
+
+      // Extract text chunks from PDF streams
+      const textMatches: string[] = [];
+      const parenRegex = /\(([^\)]+)\)/g;
+      let match;
+      while ((match = parenRegex.exec(raw)) !== null) {
+        const cleaned = match[1].replace(/\\([()\\])/g, '$1').trim();
+        if (cleaned.length > 1 && !cleaned.startsWith('/') && !cleaned.includes('Font') && !cleaned.includes('ProcSet')) {
+          textMatches.push(cleaned);
+        }
+      }
+
+      if (textMatches.length > 5) {
+        return textMatches.join(' ');
+      }
+
+      // Fallback: strip binary byte sequences
+      const printable = raw.replace(/[^\x20-\x7E\t\n\r]/g, ' ').replace(/\s+/g, ' ').trim();
+      return printable.length > 40 ? printable : `[Ingested Document: ${file.name}]`;
+    } catch {
+      return await file.text();
+    }
+  };
+
+  const processUploadedFiles = async (files: File[]) => {
+    try {
+      let count = 0;
+      for (const file of files) {
+        const isPdf = file.name.toLowerCase().endsWith('.pdf');
+        const text = isPdf ? await parsePdfContent(file) : await file.text();
+        const doc: KnowledgeDocument = {
+          id: `doc_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+          title: file.name,
+          docType: isPdf ? 'resume_pdf' : 'document',
+          content: text,
+          createdAt: new Date().toISOString(),
+        };
+        await invoke('create_knowledge_document', { doc });
+        setDocuments((prev) => [doc, ...prev]);
+        count++;
+      }
+      setUploadMessage(`✅ Successfully parsed & indexed ${count} file(s) into local RAG knowledge base!`);
+      setTimeout(() => setUploadMessage(null), 4000);
+    } catch (err: any) {
+      setError(`Failed to read uploaded file: ${err?.message || err}`);
+    }
+  };
+
+  const handleFileDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const files = Array.from(e.dataTransfer.files);
+    if (files.length === 0) return;
+    await processUploadedFiles(files);
+  };
+
+  const handleFileInput = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files ? Array.from(e.target.files) : [];
+    if (files.length === 0) return;
+    await processUploadedFiles(files);
   };
 
   const handleSaveProfile = async () => {
@@ -459,126 +616,191 @@ export function ProfileSettingsModal({ isOpen, onClose, onCredentialsUpdated }: 
               <span>{keySavedMessage}</span>
             </div>
           )}
-
           {/* TAB 0: AI Models & API Keys */}
           {activeTab === 'api_keys' && (
-            <div className="space-y-4">
-              <div className="rounded-xl border border-[#2a2e38] bg-[#16171b] p-4 text-xs space-y-2">
-                <div className="flex items-center gap-2 font-semibold text-white">
-                  <Info size={15} className="text-blue-400" />
-                  <span>Why multiple AI providers? How do API keys work?</span>
-                </div>
-                <p className="text-slate-400 leading-relaxed text-[11px]">
-                  • <strong>You only need ONE API key</strong> to use the entire application (Google Gemini is recommended to start).
-                  <br />• <strong>Google Gemini:</strong> Multimodal image understanding & free tier availability.
-                  <br />• <strong>Groq Cloud:</strong> Ultra-fast (300+ tokens/sec) LLaMA models & sub-second speech transcription for live video calls.
-                  <br />• <strong>Anthropic Claude:</strong> Top-tier software architecture and nuanced coding.
-                  <br />• <strong>OpenAI:</strong> GPT-5.4 / GPT-4o intelligence and reasoning models.
-                </p>
-              </div>
-
-              {/* Primary Active Provider Selection */}
-              <div className="rounded-xl border border-[#2a2e38] bg-[#16171b] p-3.5 flex items-center justify-between">
-                <div>
-                  <span className="text-xs font-semibold text-white">Primary Default AI Engine</span>
-                  <p className="text-[11px] text-slate-400 mt-0.5">
-                    This model is automatically used for 1-click HUD meeting assistance and new chat creation.
-                  </p>
-                </div>
-                <select
-                  value={defaultProvider}
-                  onChange={(e) => handleDefaultProviderChange(e.target.value as CredentialProvider)}
-                  className="rounded-lg border border-[#2f3340] bg-[#111214] px-3 py-1.5 text-xs text-white outline-none cursor-pointer"
-                >
-                  <option value="GEMINI">Google Gemini</option>
-                  <option value="GROQ">Groq Cloud (Ultra-Fast)</option>
-                  <option value="OPENAI">OpenAI</option>
-                  <option value="ANTHROPIC">Anthropic Claude</option>
-                </select>
-              </div>
-
-              {/* Provider Key Configurations */}
-              {(['GEMINI', 'GROQ', 'OPENAI', 'ANTHROPIC'] as CredentialProvider[]).map((provider) => {
-                const isConfigured = credentialsStatus[provider];
-                const isSelectedDefault = defaultProvider === provider;
-                const models = PROVIDER_MODELS[provider];
-
-                return (
-                  <div
-                    key={provider}
-                    className={`rounded-xl border p-4 transition-all ${
-                      isSelectedDefault
-                        ? 'border-blue-500/50 bg-[#161922]'
-                        : isConfigured
-                        ? 'border-[#2a2e38] bg-[#16171a]'
-                        : 'border-[#22242a] bg-[#131417] opacity-80'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-3">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-bold text-white">{provider}</span>
-                        {isSelectedDefault && (
-                          <span className="rounded-full bg-blue-500/20 px-2 py-0.5 text-[10px] font-semibold text-blue-400 border border-blue-500/30">
-                            Active Default
-                          </span>
-                        )}
-                        {isConfigured ? (
-                          <span className="flex items-center gap-1 text-[10px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
-                            <Check size={11} /> Configured in DPAPI
-                          </span>
-                        ) : (
-                          <span className="text-[10px] text-slate-500">Not Configured</span>
-                        )}
-                      </div>
-
-                      {/* Model Selector */}
-                      <div className="flex items-center gap-2">
-                        <span className="text-[11px] text-slate-400">Model:</span>
-                        <select
-                          value={selectedModels[provider]}
-                          onChange={(e) => handleModelChange(provider, e.target.value)}
-                          className="rounded-lg border border-[#2f3340] bg-[#111214] px-2.5 py-1 text-xs text-white outline-none cursor-pointer max-w-xs"
-                        >
-                          {models.map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.name}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+            <div className="space-y-6">
+              {/* SECTION 1: Chat & Reasoning AI Models */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between border-b border-[#22242a] pb-2">
+                  <div className="flex items-center gap-2">
+                    <div className="rounded-lg bg-blue-500/10 p-1.5 text-blue-400 border border-blue-500/20">
+                      <Bot size={16} />
                     </div>
-
-                    {/* API Key Input */}
-                    <div className="flex items-center gap-2">
-                      <div className="relative flex-1">
-                        <input
-                          type={showKeys[provider] ? 'text' : 'password'}
-                          value={apiKeys[provider]}
-                          onChange={(e) => setApiKeys({ ...apiKeys, [provider]: e.target.value })}
-                          placeholder={isConfigured ? '•••••••••••••••••••••••• (Saved in DPAPI - Enter new key to update)' : `Paste ${provider} API Key`}
-                          className="w-full rounded-lg border border-[#282a32] bg-[#111214] px-3 py-1.5 text-xs text-white placeholder:text-slate-500 outline-none focus:border-blue-500/50"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowKeys({ ...showKeys, [provider]: !showKeys[provider] })}
-                          className="absolute right-2.5 top-2 text-slate-400 hover:text-white"
-                        >
-                          {showKeys[provider] ? <EyeOff size={13} /> : <Eye size={13} />}
-                        </button>
-                      </div>
-
-                      <button
-                        onClick={() => void handleSaveCredential(provider)}
-                        disabled={savingKey === provider || !apiKeys[provider].trim()}
-                        className="flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-blue-500 disabled:opacity-40"
-                      >
-                        {savingKey === provider ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
-                        <span>Save Key</span>
-                      </button>
+                    <div>
+                      <h3 className="text-xs font-bold text-white uppercase tracking-wider">
+                        1. Chat & System Design AI Engine (LLM)
+                      </h3>
+                      <p className="text-[11px] text-slate-400">
+                        Select which model powers live chat answers, STAR storytelling, and coding solutions.
+                      </p>
                     </div>
                   </div>
-                );
-              })}
+
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] text-slate-400">Default Chat Engine:</span>
+                    <select
+                      value={defaultProvider}
+                      onChange={(e) => handleDefaultProviderChange(e.target.value as CredentialProvider)}
+                      className="rounded-lg border border-[#2f3340] bg-[#16171b] px-3 py-1 text-xs text-white outline-none cursor-pointer font-medium"
+                    >
+                      <option value="GEMINI">Google Gemini</option>
+                      <option value="GROQ">Groq Cloud</option>
+                      <option value="OPENAI">OpenAI</option>
+                      <option value="ANTHROPIC">Anthropic Claude</option>
+                    </select>
+                  </div>
+                </div>
+
+                {/* Provider Key Configurations */}
+                {(['GEMINI', 'GROQ', 'OPENAI', 'ANTHROPIC'] as CredentialProvider[]).map((provider) => {
+                  const isConfigured = credentialsStatus[provider];
+                  const isSelectedDefault = defaultProvider === provider;
+                  const models = dynamicModels[provider] || PROVIDER_MODELS[provider];
+                  const isFetching = fetchingModels[provider];
+
+                  return (
+                    <div
+                      key={provider}
+                      className={`rounded-xl border p-4 transition-all ${
+                        isSelectedDefault
+                          ? 'border-blue-500/50 bg-[#161922]'
+                          : isConfigured
+                          ? 'border-[#2a2e38] bg-[#16171a]'
+                          : 'border-[#22242a] bg-[#131417] opacity-85'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between mb-3">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-bold text-white">{provider}</span>
+                          {isSelectedDefault && (
+                            <span className="rounded-full bg-blue-500/20 px-2 py-0.5 text-[10px] font-semibold text-blue-400 border border-blue-500/30">
+                              Active Chat Default
+                            </span>
+                          )}
+                          {isConfigured ? (
+                            <span className="flex items-center gap-1 text-[10px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
+                              <Check size={11} /> Configured in DPAPI
+                            </span>
+                          ) : (
+                            <span className="text-[10px] text-slate-500">Not Configured</span>
+                          )}
+                        </div>
+
+                        {/* Model Selector & Auto Fetch Button */}
+                        <div className="flex items-center gap-2">
+                          <button
+                            onClick={() => void handleFetchModels(provider)}
+                            disabled={isFetching || (!isConfigured && !apiKeys[provider].trim())}
+                            title="Query live API endpoint to fetch available account models"
+                            className="flex items-center gap-1 rounded-lg border border-[#333744] bg-[#1c1e24] hover:bg-[#252830] px-2 py-1 text-[10px] font-medium text-slate-300 transition disabled:opacity-40"
+                          >
+                            {isFetching ? <Loader2 size={11} className="animate-spin text-blue-400" /> : <RefreshCw size={11} className="text-blue-400" />}
+                            <span>{isFetching ? 'Fetching…' : 'Fetch Models'}</span>
+                          </button>
+
+                          <select
+                            value={selectedModels[provider]}
+                            onChange={(e) => handleModelChange(provider, e.target.value)}
+                            className="rounded-lg border border-[#2f3340] bg-[#111214] px-2.5 py-1 text-xs text-white outline-none cursor-pointer max-w-xs"
+                          >
+                            {models.map((m) => (
+                              <option key={m.id} value={m.id}>
+                                {m.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      {/* API Key Input */}
+                      <div className="flex items-center gap-2">
+                        <div className="relative flex-1">
+                          <input
+                            type={showKeys[provider] ? 'text' : 'password'}
+                            value={apiKeys[provider]}
+                            onChange={(e) => setApiKeys({ ...apiKeys, [provider]: e.target.value })}
+                            placeholder={isConfigured ? '•••••••••••••••••••••••• (Saved in DPAPI - Enter new key to update)' : `Paste ${provider} API Key`}
+                            className="w-full rounded-lg border border-[#282a32] bg-[#111214] px-3 py-1.5 text-xs text-white placeholder:text-slate-500 outline-none focus:border-blue-500/50"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowKeys({ ...showKeys, [provider]: !showKeys[provider] })}
+                            className="absolute right-2.5 top-2 text-slate-400 hover:text-white"
+                          >
+                            {showKeys[provider] ? <EyeOff size={13} /> : <Eye size={13} />}
+                          </button>
+                        </div>
+
+                        <button
+                          onClick={() => void handleSaveCredential(provider)}
+                          disabled={savingKey === provider || !apiKeys[provider].trim()}
+                          className="flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-blue-500 disabled:opacity-40 shadow-sm"
+                        >
+                          {savingKey === provider ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
+                          <span>Save Key</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* SECTION 2: Audio Perception & Speech-to-Text (STT) Engine */}
+              <div className="space-y-3 pt-2">
+                <div className="flex items-center gap-2 border-b border-[#22242a] pb-2">
+                  <div className="rounded-lg bg-emerald-500/10 p-1.5 text-emerald-400 border border-emerald-500/20">
+                    <Mic size={16} />
+                  </div>
+                  <div>
+                    <h3 className="text-xs font-bold text-white uppercase tracking-wider">
+                      2. Live Audio Perception & Speech-to-Text (STT) Engine
+                    </h3>
+                    <p className="text-[11px] text-slate-400">
+                      Dedicated audio model for sub-second live interviewer speech transcription (separate from chat LLMs).
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  {AUDIO_STT_MODELS.map((item) => {
+                    const isSelected = selectedSttModel === item.id;
+                    const hasKey = credentialsStatus[item.provider as CredentialProvider];
+
+                    return (
+                      <label
+                        key={item.id}
+                        onClick={() => handleSttModelChange(item.id)}
+                        className={`cursor-pointer flex flex-col justify-between rounded-xl border p-3.5 transition-all ${
+                          isSelected
+                            ? 'border-emerald-500/60 bg-[#141d17] shadow-lg shadow-emerald-950/20'
+                            : 'border-[#252830] bg-[#141518] hover:border-[#353945]'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-bold text-white">{item.name}</span>
+                            {isSelected && <Check size={14} className="text-emerald-400 shrink-0" />}
+                          </div>
+                          <div className="mt-1 flex items-center gap-1.5">
+                            <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.2 text-[9px] font-medium text-emerald-300">
+                              {item.badge}
+                            </span>
+                            <span className="text-[10px] text-slate-400 font-mono">[{item.provider}]</span>
+                          </div>
+                          <p className="text-[11px] text-slate-400 mt-2 leading-relaxed">{item.desc}</p>
+                        </div>
+
+                        <div className="mt-3 pt-2 border-t border-white/[0.04] flex items-center justify-between text-[10px]">
+                          <span className={hasKey ? 'text-emerald-400 font-medium' : 'text-amber-400'}>
+                            {hasKey ? '✓ Key Ready' : `⚠️ Needs ${item.provider} Key`}
+                          </span>
+                          <span className="text-slate-500 font-mono">{item.id}</span>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           )}
 
@@ -602,42 +824,54 @@ export function ProfileSettingsModal({ isOpen, onClose, onCredentialsUpdated }: 
                     type="text"
                     value={profile.targetRole}
                     onChange={(e) => setProfile({ ...profile, targetRole: e.target.value })}
-                    placeholder="e.g. Senior Staff Distributed Systems Engineer"
+                    placeholder="e.g. Staff Software Engineer (L6 / E6)"
                     className="mt-1 w-full rounded-lg border border-[#282a32] bg-[#16171a] px-3 py-2 text-xs text-white outline-none focus:border-blue-500/50"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="text-xs text-slate-300 font-medium">Primary Tech Stack & Core Competencies</label>
-                <input
-                  type="text"
-                  value={profile.skills}
-                  onChange={(e) => setProfile({ ...profile, skills: e.target.value })}
-                  placeholder="e.g. Rust, Go, Java, Distributed Consensus (Raft/Paxos), Kafka, Kubernetes, PostgreSQL"
-                  className="mt-1 w-full rounded-lg border border-[#282a32] bg-[#16171a] px-3 py-2 text-xs text-white outline-none focus:border-blue-500/50"
-                />
-              </div>
-
-              <div>
-                <label className="text-xs text-slate-300 font-medium">Flagship Projects & Architectures</label>
+                <label className="text-xs text-slate-300 font-medium">Executive Bio & Background</label>
                 <textarea
-                  value={profile.projects}
-                  onChange={(e) => setProfile({ ...profile, projects: e.target.value })}
+                  value={profile.bio}
+                  onChange={(e) => setProfile({ ...profile, bio: e.target.value })}
                   rows={3}
-                  placeholder="e.g. Built high-throughput transaction ledger processing 100k TPS with sub-5ms P99 latency."
-                  className="mt-1 w-full rounded-lg border border-[#282a32] bg-[#16171a] px-3 py-2 text-xs text-white outline-none focus:border-blue-500/50"
+                  placeholder="Summary of your years of experience, core domains (e.g. Distributed Systems, Cloud, AI), and standout achievements..."
+                  className="mt-1 w-full rounded-lg border border-[#282a32] bg-[#16171a] p-3 text-xs text-white outline-none focus:border-blue-500/50"
                 />
               </div>
 
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="text-xs text-slate-300 font-medium">Key Technologies & Core Skills</label>
+                  <textarea
+                    value={profile.skills}
+                    onChange={(e) => setProfile({ ...profile, skills: e.target.value })}
+                    rows={3}
+                    placeholder="e.g. Rust, Go, TypeScript, Distributed Consensus (Raft/Paxos), Kafka, Postgres, Kubernetes..."
+                    className="mt-1 w-full rounded-lg border border-[#282a32] bg-[#16171a] p-3 text-xs text-white outline-none focus:border-blue-500/50"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs text-slate-300 font-medium">Featured Signature Projects</label>
+                  <textarea
+                    value={profile.projects}
+                    onChange={(e) => setProfile({ ...profile, projects: e.target.value })}
+                    rows={3}
+                    placeholder="e.g. Real-Time Payment Settlement Engine (50k TPS, sub-10ms), Multi-Region Cache Synchronization..."
+                    className="mt-1 w-full rounded-lg border border-[#282a32] bg-[#16171a] p-3 text-xs text-white outline-none focus:border-blue-500/50"
+                  />
+                </div>
+              </div>
+
               <div>
-                <label className="text-xs text-slate-300 font-medium">Custom Answer Instructions & Persona</label>
+                <label className="text-xs text-slate-300 font-medium">Custom Co-Pilot Instructions</label>
                 <textarea
                   value={profile.customInstructions}
                   onChange={(e) => setProfile({ ...profile, customInstructions: e.target.value })}
                   rows={2}
-                  placeholder="e.g. Speak with confidence. Emphasize trade-offs, scalability, and operational metrics."
-                  className="mt-1 w-full rounded-lg border border-[#282a32] bg-[#16171a] px-3 py-2 text-xs text-white outline-none focus:border-blue-500/50"
+                  placeholder="e.g. 'Answer like a Principal Engineer with trade-off matrices', 'Keep solutions in Python/Rust'..."
+                  className="mt-1 w-full rounded-lg border border-[#282a32] bg-[#16171a] p-3 text-xs text-white outline-none focus:border-blue-500/50"
                 />
               </div>
 
@@ -645,7 +879,7 @@ export function ProfileSettingsModal({ isOpen, onClose, onCredentialsUpdated }: 
                 <button
                   onClick={handleSaveProfile}
                   disabled={saving}
-                  className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-md hover:bg-blue-500 transition disabled:opacity-50"
+                  className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-5 py-2 text-xs font-semibold text-white shadow-lg shadow-blue-600/20 hover:bg-blue-500 transition disabled:opacity-50"
                 >
                   {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
                   <span>{savedSuccess ? 'Profile Saved!' : 'Save Profile'}</span>
@@ -659,31 +893,31 @@ export function ProfileSettingsModal({ isOpen, onClose, onCredentialsUpdated }: 
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <div>
-                  <h3 className="text-xs font-semibold text-white">STAR Behavioral & Leadership Matrix</h3>
+                  <h3 className="text-xs font-bold text-white">⭐ STAR Behavioral Experience Matrix</h3>
                   <p className="text-[11px] text-slate-400">
-                    Structure your past wins using Situation-Task-Action-Result. AI grounds behavioral questions in your real stories.
+                    Pre-populate structured behavioral answers (Situation, Task, Action, Result) for Amazon LP & FAANG rounds.
                   </p>
                 </div>
                 <button
                   onClick={() => setShowAddStar(!showAddStar)}
-                  className="flex items-center gap-1 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-500 transition"
+                  className="flex items-center gap-1 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-500 transition shadow-sm"
                 >
                   <Plus size={13} />
                   <span>{showAddStar ? 'Cancel' : 'Add STAR Story'}</span>
                 </button>
               </div>
 
-              {/* Starter Templates */}
-              <div className="rounded-xl border border-[#282a32] bg-[#16171a] p-3 space-y-2">
-                <span className="text-[11px] font-semibold text-slate-300">Quick-Fill Interview Templates:</span>
-                <div className="flex gap-2 flex-wrap">
-                  {STAR_TEMPLATES.map((tpl, i) => (
+              {/* Template Quick Loader */}
+              <div className="rounded-xl border border-amber-500/20 bg-[#181612] p-3.5 space-y-2">
+                <span className="text-[11px] font-semibold text-amber-300">💡 1-Click Load Proven FAANG STAR Templates:</span>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {STAR_TEMPLATES.map((t, idx) => (
                     <button
-                      key={i}
-                      onClick={() => applyTemplate(tpl)}
-                      className="text-[11px] text-left rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-amber-300 hover:bg-amber-500/20 transition"
+                      key={idx}
+                      onClick={() => applyTemplate(t)}
+                      className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/20 transition text-left"
                     >
-                      ⚡ {tpl.title} ({tpl.leadershipPrinciple})
+                      + {t.title}
                     </button>
                   ))}
                 </div>
@@ -691,7 +925,7 @@ export function ProfileSettingsModal({ isOpen, onClose, onCredentialsUpdated }: 
 
               {/* Add STAR Form */}
               {showAddStar && (
-                <div className="rounded-xl border border-amber-500/30 bg-[#16171f] p-4 space-y-3">
+                <div className="rounded-xl border border-amber-500/30 bg-[#181612] p-4 space-y-3">
                   <div className="grid grid-cols-3 gap-3">
                     <div>
                       <label className="text-[11px] text-slate-300 font-medium">Story Title</label>
@@ -699,7 +933,7 @@ export function ProfileSettingsModal({ isOpen, onClose, onCredentialsUpdated }: 
                         type="text"
                         value={starTitle}
                         onChange={(e) => setStarTitle(e.target.value)}
-                        placeholder="e.g. Distributed Database Migration"
+                        placeholder="e.g. Distributed Cache Stampede Outage"
                         className="mt-1 w-full rounded-lg border border-[#282a32] bg-[#111214] px-3 py-1.5 text-xs text-white outline-none"
                       />
                     </div>
@@ -709,73 +943,80 @@ export function ProfileSettingsModal({ isOpen, onClose, onCredentialsUpdated }: 
                         type="text"
                         value={starCompany}
                         onChange={(e) => setStarCompany(e.target.value)}
-                        placeholder="e.g. Amazon / Meta / Google"
+                        placeholder="e.g. Amazon / Meta"
                         className="mt-1 w-full rounded-lg border border-[#282a32] bg-[#111214] px-3 py-1.5 text-xs text-white outline-none"
                       />
                     </div>
                     <div>
-                      <label className="text-[11px] text-slate-300 font-medium">Principle / Competency</label>
+                      <label className="text-[11px] text-slate-300 font-medium">Leadership Principle</label>
                       <input
                         type="text"
                         value={starPrinciple}
                         onChange={(e) => setStarPrinciple(e.target.value)}
-                        placeholder="e.g. Bias for Action / Dive Deep"
+                        placeholder="e.g. Bias for Action, Dive Deep"
                         className="mt-1 w-full rounded-lg border border-[#282a32] bg-[#111214] px-3 py-1.5 text-xs text-white outline-none"
                       />
                     </div>
                   </div>
 
-                  <div>
-                    <label className="text-[11px] text-slate-300 font-medium">Situation (High Stakes & Context)</label>
-                    <textarea
-                      value={starSituation}
-                      onChange={(e) => setStarSituation(e.target.value)}
-                      rows={2}
-                      placeholder="What was the problem and business impact?"
-                      className="mt-1 w-full rounded-lg border border-[#282a32] bg-[#111214] px-3 py-1.5 text-xs text-white outline-none"
-                    />
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-[11px] text-slate-300 font-medium">Situation</label>
+                      <textarea
+                        value={starSituation}
+                        onChange={(e) => setStarSituation(e.target.value)}
+                        rows={2}
+                        placeholder="What was the context and challenge?"
+                        className="mt-1 w-full rounded-lg border border-[#282a32] bg-[#111214] p-2 text-xs text-white outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-slate-300 font-medium">Task</label>
+                      <textarea
+                        value={starTask}
+                        onChange={(e) => setStarTask(e.target.value)}
+                        rows={2}
+                        placeholder="What was your specific responsibility?"
+                        className="mt-1 w-full rounded-lg border border-[#282a32] bg-[#111214] p-2 text-xs text-white outline-none"
+                      />
+                    </div>
                   </div>
 
                   <div>
-                    <label className="text-[11px] text-slate-300 font-medium">Task (Your Objective)</label>
-                    <textarea
-                      value={starTask}
-                      onChange={(e) => setStarTask(e.target.value)}
-                      rows={2}
-                      placeholder="What specific responsibility did you take on?"
-                      className="mt-1 w-full rounded-lg border border-[#282a32] bg-[#111214] px-3 py-1.5 text-xs text-white outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-[11px] text-slate-300 font-medium">Action (Technical & Leadership Steps)</label>
+                    <label className="text-[11px] text-slate-300 font-medium">Action (Technical & Leadership)</label>
                     <textarea
                       value={starAction}
                       onChange={(e) => setStarAction(e.target.value)}
                       rows={3}
-                      placeholder="What architectural, engineering, and team actions did you lead?"
-                      className="mt-1 w-full rounded-lg border border-[#282a32] bg-[#111214] px-3 py-1.5 text-xs text-white outline-none"
+                      placeholder="What exact steps, architectures, and algorithms did you implement?"
+                      className="mt-1 w-full rounded-lg border border-[#282a32] bg-[#111214] p-2 text-xs text-white outline-none"
                     />
                   </div>
 
-                  <div>
-                    <label className="text-[11px] text-slate-300 font-medium">Result (Quantifiable Impact & Metrics)</label>
-                    <textarea
-                      value={starResult}
-                      onChange={(e) => setStarResult(e.target.value)}
-                      rows={2}
-                      placeholder="e.g. 85% latency reduction, $1.2M annual cloud savings, zero outage downtime."
-                      className="mt-1 w-full rounded-lg border border-[#282a32] bg-[#111214] px-3 py-1.5 text-xs text-white outline-none"
-                    />
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-[11px] text-slate-300 font-medium">Result (Metrics & Impact)</label>
+                      <textarea
+                        value={starResult}
+                        onChange={(e) => setStarResult(e.target.value)}
+                        rows={2}
+                        placeholder="Quantifiable numbers (e.g. 85% load reduction, 99.99% uptime)..."
+                        className="mt-1 w-full rounded-lg border border-[#282a32] bg-[#111214] p-2 text-xs text-white outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-slate-300 font-medium">Key Learnings</label>
+                      <textarea
+                        value={starLearnings}
+                        onChange={(e) => setStarLearnings(e.target.value)}
+                        rows={2}
+                        placeholder="What insights did you gain?"
+                        className="mt-1 w-full rounded-lg border border-[#282a32] bg-[#111214] p-2 text-xs text-white outline-none"
+                      />
+                    </div>
                   </div>
 
-                  <div className="flex justify-end gap-2 pt-1">
-                    <button
-                      onClick={() => setShowAddStar(false)}
-                      className="rounded-lg px-3 py-1.5 text-xs text-slate-400 hover:text-white"
-                    >
-                      Cancel
-                    </button>
+                  <div className="flex justify-end gap-2">
                     <button
                       onClick={handleAddStarStory}
                       className="rounded-lg bg-amber-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-amber-500 transition"
@@ -838,27 +1079,73 @@ export function ProfileSettingsModal({ isOpen, onClose, onCredentialsUpdated }: 
 
           {/* TAB 3: Resume & Document RAG */}
           {activeTab === 'resume' && (
-            <div className="space-y-4">
+            <div className="space-y-5">
+              {uploadMessage && (
+                <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-300">
+                  <CheckCircle2 size={15} />
+                  <span>{uploadMessage}</span>
+                </div>
+              )}
+
+              {/* Drag & Drop File Upload Zone */}
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDragging(true);
+                }}
+                onDragLeave={() => setIsDragging(false)}
+                onDrop={(e) => void handleFileDrop(e)}
+                className={`relative flex flex-col items-center justify-center rounded-2xl border-2 border-dashed p-6 text-center transition-all ${
+                  isDragging
+                    ? 'border-blue-500 bg-blue-500/10 shadow-lg shadow-blue-500/20'
+                    : 'border-[#2f3340] bg-[#141519] hover:border-blue-500/50 hover:bg-[#161820]'
+                }`}
+              >
+                <div className="rounded-2xl bg-blue-500/10 p-3 text-blue-400 border border-blue-500/20 mb-2">
+                  <UploadCloud size={28} />
+                </div>
+                <h4 className="text-xs font-bold text-white">Drag & Drop Resume, Notes, or Project Docs Here</h4>
+                <p className="mt-1 text-[11px] text-slate-400 max-w-sm">
+                  Drop your PDF, TXT, DOCX, Markdown, or JSON files. They will be automatically indexed into your local RAG knowledge base.
+                </p>
+
+                <label className="mt-3 cursor-pointer rounded-xl bg-blue-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 transition shadow-md shadow-blue-600/20">
+                  <span>Browse Files</span>
+                  <input
+                    type="file"
+                    multiple
+                    accept=".pdf,.txt,.docx,.md,.json,.csv"
+                    onChange={(e) => void handleFileInput(e)}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+
+              {/* Raw Resume Text Input */}
               <div>
-                <label className="text-xs text-slate-300 font-medium">Full Raw Resume Text</label>
-                <p className="text-[11px] text-slate-400">Paste your raw resume text to ground conversation context.</p>
+                <label className="text-xs text-slate-300 font-medium">Or Paste Plain Resume Text</label>
                 <textarea
                   value={profile.resumeText}
                   onChange={(e) => setProfile({ ...profile, resumeText: e.target.value })}
-                  rows={7}
-                  placeholder="Paste your plain text resume here..."
-                  className="mt-2 w-full rounded-lg border border-[#282a32] bg-[#16171a] p-3 text-xs text-white font-mono outline-none focus:border-blue-500/50"
+                  rows={5}
+                  placeholder="Paste plain text resume summary here..."
+                  className="mt-1 w-full rounded-lg border border-[#282a32] bg-[#16171a] p-3 text-xs text-white font-mono outline-none focus:border-blue-500/50"
                 />
               </div>
 
               <div className="flex items-center justify-between pt-2">
-                <h3 className="text-xs font-semibold text-white">Ingested Knowledge Documents</h3>
+                <div className="flex items-center gap-2">
+                  <h3 className="text-xs font-semibold text-white">Ingested Knowledge Documents</h3>
+                  <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] text-emerald-300 font-mono">
+                    {documents.length} Indexed
+                  </span>
+                </div>
                 <button
                   onClick={() => setShowAddDoc(!showAddDoc)}
-                  className="flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 transition"
+                  className="flex items-center gap-1 rounded-lg bg-[#22252c] border border-[#333742] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#2a2d36] transition"
                 >
-                  <Plus size={13} />
-                  <span>{showAddDoc ? 'Cancel' : 'Add Document'}</span>
+                  <Plus size={13} className="text-blue-400" />
+                  <span>{showAddDoc ? 'Cancel' : 'Manual Entry'}</span>
                 </button>
               </div>
 
@@ -885,6 +1172,7 @@ export function ProfileSettingsModal({ isOpen, onClose, onCredentialsUpdated }: 
                         <option value="project">Project Deep Dive</option>
                         <option value="architecture">System Architecture Blueprint</option>
                         <option value="dsa">DSA & Algorithms Cheat Sheet</option>
+                        <option value="resume">Resume Addendum</option>
                       </select>
                     </div>
                   </div>
@@ -914,9 +1202,10 @@ export function ProfileSettingsModal({ isOpen, onClose, onCredentialsUpdated }: 
               <div className="space-y-2">
                 {documents.map((doc) => (
                   <div key={doc.id} className="flex items-center justify-between rounded-xl border border-[#282a32] bg-[#16171a] p-3 text-xs">
-                    <div>
+                    <div className="flex items-center gap-2">
+                      <FileText size={14} className="text-blue-400" />
                       <span className="font-semibold text-white">{doc.title}</span>
-                      <span className="ml-2 text-[10px] text-slate-400 font-mono">[{doc.docType}]</span>
+                      <span className="text-[10px] text-slate-400 font-mono">[{doc.docType}]</span>
                     </div>
                     <button
                       onClick={() => handleDeleteDocument(doc.id)}
@@ -932,11 +1221,11 @@ export function ProfileSettingsModal({ isOpen, onClose, onCredentialsUpdated }: 
 
           {/* TAB 4: Audio & Screen Capture Settings */}
           {activeTab === 'audio_screen' && (
-            <div className="space-y-3.5">
+            <div className="space-y-4">
               <div className="rounded-xl border border-purple-500/20 bg-[#16151f] p-4 space-y-2">
                 <div className="flex items-center gap-2 text-xs font-semibold text-purple-300">
                   <Headphones size={15} />
-                  <span>Dual-Stream Interview Audio Engine (Microphone + Speaker Loopback)</span>
+                  <span>Dual-Stream Interview Audio Perception Engine</span>
                 </div>
                 <p className="text-[11px] text-slate-300 leading-relaxed">
                   • 🎧 <strong>Interviewer Voice (Speaker Loopback):</strong> Captures audio output from Zoom, Google Meet, Teams, CoderPad via Windows WASAPI Loopback.
@@ -945,45 +1234,51 @@ export function ProfileSettingsModal({ isOpen, onClose, onCredentialsUpdated }: 
                 </p>
               </div>
 
-              <div className="rounded-xl border border-[#22242a] bg-[#16171a] p-4 space-y-2.5">
+              {/* Speech-to-Text (STT) Model Selection */}
+              <div className="rounded-xl border border-[#22242a] bg-[#16171a] p-4 space-y-3">
                 <div className="flex items-center gap-2 text-xs font-semibold text-white">
                   <Mic size={15} className="text-emerald-400" />
-                  <span>Speech-to-Text (STT) Model Selection</span>
+                  <span>Speech-to-Text (STT) Whisper Model Selection</span>
                 </div>
-                <div className="grid grid-cols-2 gap-3 pt-1">
-                  <label
-                    onClick={() => setSttProvider('GROQ')}
-                    className={`cursor-pointer flex flex-col rounded-xl border p-3 transition-all ${
-                      sttProvider === 'GROQ'
-                        ? 'border-emerald-500/40 bg-[#161b18]'
-                        : 'border-[#22242a] bg-[#141518] hover:border-[#2f323a]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-white">Groq Whisper Large v3 Turbo</span>
-                      {sttProvider === 'GROQ' && <Check size={13} className="text-emerald-400" />}
-                    </div>
-                    <span className="text-[10px] text-slate-400 mt-1">
-                      Sub-100ms ultra-low latency transcription. Ideal for live interview calls.
-                    </span>
-                  </label>
 
-                  <label
-                    onClick={() => setSttProvider('OPENAI')}
-                    className={`cursor-pointer flex flex-col rounded-xl border p-3 transition-all ${
-                      sttProvider === 'OPENAI'
-                        ? 'border-emerald-500/40 bg-[#161b18]'
-                        : 'border-[#22242a] bg-[#141518] hover:border-[#2f323a]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-white">OpenAI Whisper-1</span>
-                      {sttProvider === 'OPENAI' && <Check size={13} className="text-emerald-400" />}
-                    </div>
-                    <span className="text-[10px] text-slate-400 mt-1">
-                      Official OpenAI Speech-to-Text model. High accuracy across 99+ languages.
-                    </span>
-                  </label>
+                <div className="grid grid-cols-2 gap-3 pt-1">
+                  {AUDIO_STT_MODELS.map((item) => {
+                    const isSelected = selectedSttModel === item.id;
+                    const hasKey = credentialsStatus[item.provider as CredentialProvider];
+
+                    return (
+                      <label
+                        key={item.id}
+                        onClick={() => handleSttModelChange(item.id)}
+                        className={`cursor-pointer flex flex-col justify-between rounded-xl border p-3.5 transition-all ${
+                          isSelected
+                            ? 'border-emerald-500/60 bg-[#141d17] shadow-lg shadow-emerald-950/20'
+                            : 'border-[#252830] bg-[#141518] hover:border-[#353945]'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-bold text-white">{item.name}</span>
+                            {isSelected && <Check size={14} className="text-emerald-400 shrink-0" />}
+                          </div>
+                          <div className="mt-1 flex items-center gap-1.5">
+                            <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.2 text-[9px] font-medium text-emerald-300">
+                              {item.badge}
+                            </span>
+                            <span className="text-[10px] text-slate-400 font-mono">[{item.provider}]</span>
+                          </div>
+                          <p className="text-[11px] text-slate-400 mt-2 leading-relaxed">{item.desc}</p>
+                        </div>
+
+                        <div className="mt-3 pt-2 border-t border-white/[0.04] flex items-center justify-between text-[10px]">
+                          <span className={hasKey ? 'text-emerald-400 font-medium' : 'text-amber-400'}>
+                            {hasKey ? '✓ Key Ready' : `⚠️ Needs ${item.provider} Key`}
+                          </span>
+                          <span className="text-slate-500 font-mono">{item.id}</span>
+                        </div>
+                      </label>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -1014,7 +1309,7 @@ export function ProfileSettingsModal({ isOpen, onClose, onCredentialsUpdated }: 
               <div className="rounded-xl border border-indigo-500/30 bg-[#161726] p-4 space-y-2">
                 <h3 className="font-bold text-white text-sm">Ace Your Technical & Behavioral Interviews</h3>
                 <p className="text-[11px] text-slate-300">
-                  MyPersonalAI runs invisibly as a stealth HUD overlay over Zoom, Google Meet, Microsoft Teams, CoderPad, or LeetCode.
+                  CrackIt AI runs invisibly as a stealth HUD overlay over Zoom, Google Meet, Microsoft Teams, CoderPad, or LeetCode.
                 </p>
               </div>
 

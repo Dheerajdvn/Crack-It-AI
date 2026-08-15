@@ -162,8 +162,11 @@ export function OverlayView({ provider: initialProvider, onClose }: OverlayViewP
         if (audioStatus.lastLoopbackTranscript && audioStatus.lastLoopbackTranscript.trim()) {
           const q = audioStatus.lastLoopbackTranscript.trim();
           setInterviewerText(q);
-          // Auto-trigger assist if enabled and new interviewer question arrives
-          if (autoAssist && !streaming && q !== lastInterviewerRef.current) {
+
+          // Auto-trigger assist only when speech has concluded (at least 2.5s silence)
+          const nowMs = Date.now();
+          const silenceDuration = nowMs - (audioStatus.lastSpeechTimestampMs || 0);
+          if (autoAssist && !streaming && q.length > 20 && silenceDuration >= 2500 && q !== lastInterviewerRef.current) {
             lastInterviewerRef.current = q;
             void executeAssist('what_to_say', q);
           }
@@ -180,6 +183,27 @@ export function OverlayView({ provider: initialProvider, onClose }: OverlayViewP
     }, 1000);
     return () => window.clearInterval(interval);
   }, [autoAssist, streaming]);
+
+  // Global Overlay Keyboard Shortcuts (Alt+Q = Quick Answer, Alt+S = Solve Code, Alt+H = Ghost Mode, Alt+C = Clear)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey && (e.key === 'q' || e.key === 'Q')) {
+        e.preventDefault();
+        executeAssist('what_to_say');
+      } else if (e.altKey && (e.key === 's' || e.key === 'S')) {
+        e.preventDefault();
+        executeAssist('solve_code', undefined, true);
+      } else if (e.altKey && (e.key === 'h' || e.key === 'H')) {
+        e.preventDefault();
+        cycleOpacity();
+      } else if (e.altKey && (e.key === 'c' || e.key === 'C')) {
+        e.preventDefault();
+        setStreamedText('');
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [streaming, promptText, interviewerText, opacityMode]);
 
   const clearQuestion = async () => {
     try {
@@ -204,24 +228,27 @@ export function OverlayView({ provider: initialProvider, onClose }: OverlayViewP
 
     const query = customQuery !== undefined ? customQuery : (promptText || interviewerText);
     
-    // Clear question input and prompt immediately so next question starts fresh
+    // Clear prompt input box but keep transcribed question visible in HUD!
     setPromptText('');
-    setInterviewerText('');
-    lastInterviewerRef.current = '';
-    invoke('clear_audio_transcript').catch(() => {});
 
     setActiveMode(mode);
     setStreaming(true);
     setStreamedText('');
     setError(null);
 
+    const activeProvider = provider || localStorage.getItem('mypersonalai_default_provider') || 'GEMINI';
+    let savedModel = localStorage.getItem(`mypersonalai_model_${activeProvider}`);
+    if (!savedModel || savedModel.includes('2.5') || savedModel.includes('1.5')) {
+      savedModel = activeProvider === 'GEMINI' ? 'gemini-3.7-flash' : activeProvider === 'GROQ' ? 'llama-3.3-70b-versatile' : activeProvider === 'ANTHROPIC' ? 'claude-sonnet-4.6' : 'gpt-4o';
+    }
+
     try {
       await invoke('ask_overlay_assist', {
         input: {
           prompt: query,
           mode,
-          provider,
-          model: null,
+          provider: activeProvider,
+          model: savedModel,
           includeScreenImage: includeVision || mode === 'solve_code' || mode === 'vision',
         },
       });
@@ -287,10 +314,11 @@ export function OverlayView({ provider: initialProvider, onClose }: OverlayViewP
 
   return (
     <div
-      className={`flex h-screen w-screen flex-col ${currentOpacity.bg} text-slate-100 ${currentOpacity.blur} shadow-2xl rounded-2xl border ${currentOpacity.border} overflow-hidden select-none transition-all duration-200`}
+      className={`flex h-screen w-screen flex-col ${currentOpacity.bg} text-slate-100 ${currentOpacity.blur} shadow-2xl rounded-2xl border ${currentOpacity.border} overflow-hidden select-none cursor-default transition-all duration-200`}
       style={{
         fontFamily: "'Inter', system-ui, -apple-system, sans-serif",
         boxShadow: '0 25px 60px -15px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.15)',
+        cursor: 'default',
       }}
     >
       {/* 1. Ultra-Compact Top Header Bar (Height ~28px) */}
@@ -416,27 +444,29 @@ export function OverlayView({ provider: initialProvider, onClose }: OverlayViewP
         </div>
       </header>
 
-      {/* 2. Live Interviewer Question Bar (Isolated & Auto-Clearing with Paste, Answer, Clear) */}
-      <div className="flex items-center justify-between px-2.5 py-1.5 bg-black/45 border-b border-white/10 text-[10px] text-slate-300 gap-2 shrink-0 overflow-x-auto scrollbar-none">
-        <div className="flex items-center gap-2 truncate flex-1">
+      {/* 2. Live Interviewer Question Bar (Multi-line Full Sentence Rendering with Paste, Answer, Clear) */}
+      <div className="flex items-start justify-between px-2.5 py-1.5 bg-black/50 border-b border-white/10 text-[10px] text-slate-300 gap-2 shrink-0 max-h-28 overflow-y-auto">
+        <div className="flex items-start gap-2 flex-1 min-w-0">
           {interviewerText ? (
-            <span className="truncate bg-purple-500/20 border border-purple-500/35 px-2 py-0.5 rounded text-purple-100 font-medium flex items-center gap-1.5">
-              🎧 <strong className="text-purple-300">Question:</strong> &ldquo;{interviewerText}&rdquo;
-            </span>
+            <div className="bg-purple-500/20 border border-purple-500/35 px-2 py-1 rounded text-purple-100 font-medium flex items-start gap-1.5 w-full">
+              <span className="shrink-0 text-purple-300 font-bold">🎧 Question:</span>
+              <p className="break-words leading-relaxed select-text text-purple-100 flex-1 whitespace-pre-wrap">{interviewerText}</p>
+            </div>
           ) : screenText ? (
-            <span className="truncate bg-sky-500/10 border border-sky-500/25 px-2 py-0.5 rounded text-sky-200 text-[9px] flex items-center gap-1.5">
-              🖥️ <strong className="text-sky-300">Screen OCR:</strong> {screenText.slice(0, 50)}...
-            </span>
+            <div className="bg-sky-500/10 border border-sky-500/25 px-2 py-1 rounded text-sky-200 text-[9px] flex items-start gap-1.5 w-full">
+              <span className="shrink-0 text-sky-300 font-bold">🖥️ OCR:</span>
+              <p className="break-words leading-relaxed select-text flex-1 whitespace-pre-wrap">{screenText}</p>
+            </div>
           ) : (
-            <span className="text-slate-400 text-[10px] italic flex items-center gap-1.5 px-1">
+            <span className="text-slate-400 text-[10px] italic flex items-center gap-1.5 px-1 py-0.5">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400/80 animate-pulse" />
-              Waiting for interviewer question...
+              Listening... waiting for interviewer question
             </span>
           )}
         </div>
 
         {(interviewerText || screenText) && (
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
             <button
               onClick={() => handlePasteContextToInput(interviewerText || screenText)}
               disabled={streaming}
@@ -448,7 +478,7 @@ export function OverlayView({ provider: initialProvider, onClose }: OverlayViewP
             <button
               onClick={() => void executeAssist('what_to_say', interviewerText || screenText)}
               disabled={streaming}
-              title="Generate answer and clear question"
+              title="Generate answer"
               className="text-[9px] font-bold text-blue-300 hover:text-white bg-blue-600/30 hover:bg-blue-600/50 px-2 py-0.5 rounded border border-blue-500/30 transition-colors"
             >
               ⚡ Answer

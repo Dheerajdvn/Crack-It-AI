@@ -28,13 +28,32 @@ pub struct Message {
 
 pub fn init_db() -> Result<Connection, rusqlite::Error> {
     let local_app_data = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".to_string());
-    let app_dir = std::path::PathBuf::from(local_app_data).join("com.mypersonalai.desktop");
+    let new_app_dir = std::path::PathBuf::from(&local_app_data).join("com.crackit.desktop");
+    let old_app_dir = std::path::PathBuf::from(&local_app_data).join("com.mypersonalai.desktop");
     
-    if !app_dir.exists() {
-        let _ = fs::create_dir_all(&app_dir);
+    let _ = fs::create_dir_all(&new_app_dir);
+
+    let new_db_path = new_app_dir.join("crackit.db");
+    let old_db_path = old_app_dir.join("mypersonalai.db");
+
+    // Auto-migrate legacy database if new database does not exist or is empty
+    if old_db_path.exists() {
+        if !new_db_path.exists() {
+            let _ = fs::copy(&old_db_path, &new_db_path);
+        } else if let Ok(meta) = fs::metadata(&new_db_path) {
+            if meta.len() == 0 {
+                let _ = fs::copy(&old_db_path, &new_db_path);
+            }
+        }
     }
-    
-    let db_path = app_dir.join("mypersonalai.db");
+
+    let db_path = if new_db_path.exists() {
+        new_db_path
+    } else if old_db_path.exists() {
+        old_db_path
+    } else {
+        new_app_dir.join("crackit.db")
+    };
     let conn = Connection::open(db_path)?;
 
     // Enable foreign keys

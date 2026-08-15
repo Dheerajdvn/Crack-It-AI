@@ -43,27 +43,43 @@ impl ProcessManager {
 
         println!("[ProcessManager] Launching sidecars: QdrantPort={}", qdrant_port);
 
-        #[cfg(target_os = "windows")]
-        if let Ok(Some(h)) = create_windows_job_object() {
-            self._job_handle = Some(h);
-        }
+        // Resolve qdrant.exe binary path dynamically
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|p| p.to_path_buf()))
+            .unwrap_or_else(|| std::path::PathBuf::from("."));
 
-        let qdrant_cmd = Command::new("qdrant.exe")
+        let candidate_paths = vec![
+            exe_dir.join("qdrant.exe"),
+            exe_dir.join("tools").join("qdrant.exe"),
+            exe_dir.join("tools").join("qdrant").join("qdrant.exe"),
+            std::path::PathBuf::from("qdrant.exe"),
+            std::path::PathBuf::from("tools/qdrant.exe"),
+            std::path::PathBuf::from("tools/qdrant/qdrant.exe"),
+        ];
+
+        let qdrant_binary = candidate_paths
+            .into_iter()
+            .find(|p| p.exists())
+            .unwrap_or_else(|| std::path::PathBuf::from("qdrant.exe"));
+
+        let qdrant_cmd = Command::new(&qdrant_binary)
             .arg("--port")
             .arg(qdrant_port.to_string())
             .spawn();
 
         match qdrant_cmd {
             Ok(child) => {
-                println!("[ProcessManager] Spawned qdrant.exe sidecar with PID {}", child.id());
+                println!("[ProcessManager] Spawned qdrant.exe sidecar ({:?}) with PID {}", qdrant_binary, child.id());
                 #[cfg(target_os = "windows")]
-                if let Some(h) = self._job_handle {
+                if let Ok(Some(h)) = create_windows_job_object() {
                     assign_process_to_job(h, child.id());
+                    self._job_handle = Some(h);
                 }
                 self._qdrant_child = Some(child);
             }
             Err(e) => {
-                println!("[ProcessManager] Notice: qdrant.exe not found or failed to launch: {}. Skipping vector sidecar for now.", e);
+                println!("[ProcessManager] Notice: qdrant.exe not found or failed to launch at {:?}: {}. Skipping vector sidecar for now.", qdrant_binary, e);
             }
         }
 

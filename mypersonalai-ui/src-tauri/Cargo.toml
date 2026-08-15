@@ -1,9 +1,13 @@
 [package]
-name = "mypersonalai-desktop"
+name = "crackit-ai"
 version = "0.1.0"
-description = "MyPersonalAI Tauri Rust Desktop Container"
+description = "CrackIt AI Tauri Rust Desktop Assistant"
 authors = ["Antigravity"]
 edition = "2021"
+
+[[bin]]
+name = "CrackIt-AI"
+path = "src/main.rs"
 
 [build-dependencies]
 tauri-build = { version = "2.0.0", features = [] }

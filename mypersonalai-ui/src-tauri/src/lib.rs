@@ -81,39 +81,27 @@ fn get_providers() -> Result<Vec<ProviderMetadata>, String> {
             supported_models: vec![
                 ModelDescriptor {
                     model_id: "gemini-3.7-flash".to_string(),
-                    display_name: "Gemini 3.7 Flash (Latest GA)".to_string(),
+                    display_name: "Gemini 3.7 Flash Medium (Fast)".to_string(),
                     default_model: true,
                     context_window: 1000000,
                 },
                 ModelDescriptor {
                     model_id: "gemini-3.6-flash".to_string(),
-                    display_name: "Gemini 3.6 Flash (Stable)".to_string(),
+                    display_name: "Gemini 3.6 Flash Medium (Fast)".to_string(),
                     default_model: false,
                     context_window: 1000000,
                 },
                 ModelDescriptor {
                     model_id: "gemini-3.5-flash".to_string(),
-                    display_name: "Gemini 3.5 Flash".to_string(),
-                    default_model: false,
-                    context_window: 1000000,
-                },
-                ModelDescriptor {
-                    model_id: "gemini-3.5-flash-lite".to_string(),
-                    display_name: "Gemini 3.5 Flash-Lite (Ultra Fast)".to_string(),
+                    display_name: "Gemini 3.5 Flash Medium (Fast)".to_string(),
                     default_model: false,
                     context_window: 1000000,
                 },
                 ModelDescriptor {
                     model_id: "gemini-3.1-pro".to_string(),
-                    display_name: "Gemini 3.1 Pro (Reasoning & Thinking)".to_string(),
+                    display_name: "Gemini 3.1 Pro Low".to_string(),
                     default_model: false,
                     context_window: 2000000,
-                },
-                ModelDescriptor {
-                    model_id: "gemini-3.1-flash-lite".to_string(),
-                    display_name: "Gemini 3.1 Flash-Lite".to_string(),
-                    default_model: false,
-                    context_window: 1000000,
                 },
             ],
             default_model: "gemini-3.7-flash".to_string(),
@@ -247,6 +235,25 @@ fn get_providers() -> Result<Vec<ProviderMetadata>, String> {
     ];
 
     Ok(providers)
+}
+
+#[tauri::command]
+async fn fetch_provider_models(provider: String, api_key: Option<String>) -> Result<Vec<crate::ai_provider::FetchedModel>, String> {
+    let key = if let Some(k) = api_key {
+        if !k.trim().is_empty() {
+            k
+        } else {
+            crate::credential_store::get_credential(&provider).unwrap_or_default()
+        }
+    } else {
+        crate::credential_store::get_credential(&provider).unwrap_or_default()
+    };
+
+    if key.is_empty() {
+        return Err(format!("No API key found for '{}'. Please enter or save your key first.", provider));
+    }
+
+    crate::ai_provider::fetch_models_for_provider(&provider, &key).await
 }
 
 #[tauri::command]
@@ -454,10 +461,10 @@ async fn ask_overlay_assist(
     }
 
     let default_model = match provider_name.as_str() {
-        "GEMINI" => "gemini-3.7-flash",
+        "GEMINI" | "GOOGLE" => "gemini-3.7-flash",
         "GROQ" => "llama-3.3-70b-versatile",
-        "OPENAI" => "gpt-5.4",
-        "ANTHROPIC" => "claude-sonnet-5",
+        "OPENAI" => "gpt-4o",
+        "ANTHROPIC" => "claude-sonnet-4.6",
         _ => "gemini-3.7-flash",
     };
     let model = input.model.unwrap_or_else(|| default_model.to_string());
@@ -490,7 +497,7 @@ RULES:\n\
 Provide a quick, easy-to-read summary of the key takeaways and decisions in simple bullet points.".to_string()
         }
         _ => {
-            "You are MyPersonalAI Real-Time In-Meeting & Interview Co-pilot.\n\
+            "You are CrackIt AI Real-Time In-Meeting & Interview Co-pilot.\n\
 RULES:\n\
 1. Give simple, clear, direct, and human-like answers ready for an interview or live call.\n\
 2. Use simple English with zero robotic filler (\"Certainly!\", \"Here is...\", \"As an AI...\").\n\
@@ -526,6 +533,26 @@ RULES:\n\
                     system_instructions.push_str(&format!(
                         "\n\n[CANDIDATE'S STAR EXPERIENCE MATRIX]:\n{}\nWhen asked behavioral or past experience questions, ground your answers in these real achievements.",
                         star_block
+                    ));
+                }
+            }
+        }
+
+        if let Ok(docs) = crate::database::list_knowledge_documents(&conn) {
+            if !docs.is_empty() {
+                let mut doc_block = String::new();
+                for d in docs.iter().take(4) {
+                    let preview = if d.content.len() > 1000 {
+                        &d.content[..1000]
+                    } else {
+                        &d.content
+                    };
+                    doc_block.push_str(&format!("### Document: {} [{}]\n{}\n", d.title, d.doc_type, preview));
+                }
+                if !doc_block.is_empty() {
+                    system_instructions.push_str(&format!(
+                        "\n\n[INGESTED KNOWLEDGE DOCUMENTS & SYSTEM BLUEPRINTS]:\n{}\nIncorporate relevant technical highlights from these documents.",
+                        doc_block
                     ));
                 }
             }
@@ -743,7 +770,8 @@ pub fn run() {
             capture_screen_vision_snapshot,
             list_mock_interview_sessions,
             save_mock_interview_session,
-            delete_mock_interview_session
+            delete_mock_interview_session,
+            fetch_provider_models
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

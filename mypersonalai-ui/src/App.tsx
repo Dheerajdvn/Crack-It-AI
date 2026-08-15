@@ -1,4 +1,4 @@
-import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
   AlertCircle,
   Activity,
@@ -20,7 +20,7 @@ import {
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { BackendApi, BackendApiError } from './services/backendApi';
-import type { ConversationDto, MessageDto, ProviderMetadata } from './types/chat';
+import type { ConversationDto, MessageDto } from './types/chat';
 import { OverlayView } from './components/OverlayView';
 import { ProfileSettingsModal } from './components/ProfileSettingsModal';
 import { MockInterviewStudio } from './components/MockInterviewStudio';
@@ -41,7 +41,6 @@ export default function App() {
   const isOverlayMode = typeof window !== 'undefined' && window.location.hash.includes('overlay');
   const apiRef = useRef<BackendApi | null>(null);
   const [ready, setReady] = useState(false);
-  const [providers, setProviders] = useState<ProviderMetadata[]>([]);
   const [conversations, setConversations] = useState<ConversationDto[]>([]);
   const [selectedConversation, setSelectedConversation] = useState<ConversationDto | null>(null);
   const [loadingConversation, setLoadingConversation] = useState(false);
@@ -49,10 +48,6 @@ export default function App() {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [composer, setComposer] = useState('');
-  const [showCreate, setShowCreate] = useState(false);
-  const [createTitle, setCreateTitle] = useState('New conversation');
-  const [createProvider, setCreateProvider] = useState('');
-  const [createModel, setCreateModel] = useState('');
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [mainView, setMainView] = useState<'chat' | 'mock_studio'>('chat');
 
@@ -172,17 +167,8 @@ export default function App() {
     setLoadingWorkspace(true);
     setError(null);
     try {
-      const [allProviders, initialConversations] = await Promise.all([
-        api.getProviders(),
-        api.getConversations(),
-      ]);
-      setProviders(allProviders);
+      const initialConversations = await api.getConversations();
       setConversations(initialConversations);
-
-      const defaultProv = allProviders[0]?.providerName ?? '';
-      const defaultMod = allProviders[0]?.defaultModel ?? '';
-      setCreateProvider((current) => current || defaultProv);
-      setCreateModel((current) => current || defaultMod);
 
       if (initialConversations.length > 0) {
         await selectConversation(initialConversations[0].id);
@@ -227,21 +213,20 @@ export default function App() {
     };
   }, []);
 
-  const createConversation = async (event: FormEvent) => {
-    event.preventDefault();
+  const handleQuickCreateConversation = async () => {
     const api = apiRef.current;
-    if (!api || !createProvider || !createModel) return;
+    if (!api) return;
     setError(null);
     try {
+      const activeProvider = localStorage.getItem('mypersonalai_primary_provider') || 'GEMINI';
+      const activeModel = localStorage.getItem(`mypersonalai_model_${activeProvider}`) || 'gemini-3.7-flash';
       const created = await api.createConversation({
-        title: createTitle.trim() || 'New conversation',
-        provider: createProvider,
-        model: createModel,
+        title: 'New conversation',
+        provider: activeProvider,
+        model: activeModel,
       });
       setConversations((current) => [created, ...current]);
       setSelectedConversation(created);
-      setShowCreate(false);
-      setCreateTitle('New conversation');
     } catch (caught) {
       setError(readableError(caught));
     }
@@ -324,7 +309,8 @@ export default function App() {
   };
 
   if (isOverlayMode) {
-    return <OverlayView provider={createProvider || 'GEMINI'} />;
+    const activeProvider = localStorage.getItem('mypersonalai_primary_provider') || 'GEMINI';
+    return <OverlayView provider={activeProvider} />;
   }
 
   return (
@@ -337,7 +323,7 @@ export default function App() {
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-sm font-semibold text-white tracking-tight">MyPersonalAI</h1>
+              <h1 className="text-sm font-semibold text-white tracking-tight">CrackIt AI</h1>
               <span className="text-[10px] text-slate-500 font-mono">/ Local Desktop Co-pilot</span>
             </div>
           </div>
@@ -394,8 +380,8 @@ export default function App() {
           {/* New Chat Button */}
           <div className="p-3 border-b border-[#22242a]">
             <button
-              onClick={() => setShowCreate(true)}
-              disabled={!ready || providers.length === 0}
+              onClick={() => void handleQuickCreateConversation()}
+              disabled={!ready}
               className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#333742] bg-[#20232a] hover:bg-[#282c35] px-3.5 py-2 text-xs font-medium text-white transition-colors shadow-sm disabled:opacity-50"
             >
               <Plus size={14} className="text-blue-400" />
@@ -485,7 +471,7 @@ export default function App() {
             </div>
           )}
           {!selectedConversation && !loadingConversation && (
-            <EmptyChat onCreate={() => setShowCreate(true)} disabled={!ready || providers.length === 0} />
+            <EmptyChat onCreate={() => void handleQuickCreateConversation()} disabled={!ready} />
           )}
           {loadingConversation && (
             <div className="flex flex-1 items-center justify-center gap-2 text-xs text-slate-400">
@@ -504,21 +490,6 @@ export default function App() {
           )}
         </section>
       </main>
-      )}
-
-      {/* Create Conversation Modal */}
-      {showCreate && (
-        <CreateConversationDialog
-          title={createTitle}
-          provider={createProvider}
-          model={createModel}
-          providers={providers}
-          onTitleChange={setCreateTitle}
-          onProviderChange={setCreateProvider}
-          onModelChange={setCreateModel}
-          onClose={() => setShowCreate(false)}
-          onSubmit={createConversation}
-        />
       )}
     </div>
   );
@@ -706,96 +677,6 @@ function MessageBubble({ message }: { message: MessageDto }) {
           )}
         </div>
       </div>
-    </div>
-  );
-}
-
-function CreateConversationDialog({
-  title,
-  provider,
-  model,
-  providers,
-  onTitleChange,
-  onProviderChange,
-  onModelChange,
-  onClose,
-  onSubmit,
-}: {
-  title: string;
-  provider: string;
-  model: string;
-  providers: ProviderMetadata[];
-  onTitleChange: (value: string) => void;
-  onProviderChange: (value: string) => void;
-  onModelChange: (value: string) => void;
-  onClose: () => void;
-  onSubmit: (event: FormEvent) => void;
-}) {
-  const selected = providers.find((item) => item.providerName === provider);
-  return (
-    <div className="fixed inset-0 z-20 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in">
-      <form
-        onSubmit={onSubmit}
-        className="w-full max-w-md rounded-2xl border border-[#2b2f38] bg-[#16171a] p-6 shadow-2xl"
-      >
-        <h2 className="text-sm font-semibold text-white">New Conversation</h2>
-        <p className="mt-1 text-xs text-slate-400">Select which AI model you want to chat with.</p>
-        <label className="mt-4 block text-xs font-medium text-slate-300">
-          Conversation Title
-          <input
-            value={title}
-            onChange={(event) => onTitleChange(event.target.value)}
-            autoFocus
-            maxLength={255}
-            className="mt-1 w-full rounded-lg border border-[#2b2f38] bg-[#111214] px-3 py-2 text-xs text-white outline-none focus:border-blue-500"
-          />
-        </label>
-        <div className="mt-3 grid grid-cols-2 gap-3">
-          <label className="block text-xs font-medium text-slate-300">
-            Provider
-            <select
-              value={provider}
-              onChange={(event) => onProviderChange(event.target.value)}
-              className="mt-1 w-full rounded-lg border border-[#2b2f38] bg-[#111214] px-3 py-2 text-xs text-white outline-none focus:border-blue-500 cursor-pointer"
-            >
-              {providers.map((item) => (
-                <option key={item.providerName} value={item.providerName}>
-                  {item.providerName}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="block text-xs font-medium text-slate-300">
-            Model
-            <select
-              value={model}
-              onChange={(event) => onModelChange(event.target.value)}
-              className="mt-1 w-full rounded-lg border border-[#2b2f38] bg-[#111214] px-3 py-2 text-xs text-white outline-none focus:border-blue-500 cursor-pointer"
-            >
-              {selected?.supportedModels.map((item) => (
-                <option key={item.modelId} value={item.modelId}>
-                  {item.displayName}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-        <div className="mt-6 flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg px-3.5 py-1.5 text-xs text-slate-400 hover:text-white transition-colors"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            className="rounded-lg bg-blue-600 hover:bg-blue-500 px-4 py-1.5 text-xs font-semibold text-white transition-colors shadow-md shadow-blue-600/20"
-          >
-            Create
-          </button>
-        </div>
-      </form>
     </div>
   );
 }

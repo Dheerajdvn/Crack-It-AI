@@ -10,7 +10,7 @@ pub fn build_prompt_messages(
     let mut messages = Vec::new();
     
     // 1. Build Grounded System Prompt with User Profile, STAR Matrix, & Knowledge RAG
-    let mut system_prompt = "You are MyPersonalAI, an expert real-time interview co-pilot and engineering assistant.\n\
+    let mut system_prompt = "You are CrackIt AI, an expert real-time interview co-pilot and engineering assistant.\n\
 CORE ANSWERING RULES:\n\
 1. Sound like a real human engineer in an interview: natural, confident, and direct.\n\
 2. Use simple, clear, easy-to-understand English. Never use robotic intro phrases (\"Certainly!\", \"As an AI...\", \"Here is what you need to know:\") or corporate fluff.\n\

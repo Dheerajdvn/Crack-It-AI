@@ -299,7 +299,9 @@ impl AudioCaptureManager {
                     let min_samples = (srate as f32 * 0.4) as usize;
                     if samples.len() >= min_samples {
                         let rms = crate::stt_engine::calculate_rms(&samples);
-                        if rms < 0.003 {
+                        // Adaptive threshold (calibrated for quiet audio on laptop mics / Zoom)
+                        let active_threshold = 0.0020;
+                        if rms < active_threshold {
                             loopback_silence_ticks += 1;
                             if loopback_silence_ticks > 4 && samples.len() > (srate as usize * 3) {
                                 let mut guard = loopback_pcm_buffer.lock().unwrap();
@@ -308,24 +310,19 @@ impl AudioCaptureManager {
                             }
                         } else {
                             loopback_silence_ticks = 0;
-                            match stt_engine.transcribe_audio_pcm(&samples, srate, &api_key) {
+                            let prompt_context = {
+                                let guard = last_loopback_transcript.lock().unwrap();
+                                if guard.is_empty() { None } else { Some(guard.clone()) }
+                            };
+
+                            match stt_engine.transcribe_audio_pcm_with_prompt(&samples, srate, &api_key, prompt_context.as_deref()) {
                                 Ok(text) => {
                                     let trimmed = text.trim();
                                     if !trimmed.is_empty() {
                                         println!("[Audio] Interviewer (Loopback): \"{}\"", trimmed);
                                         {
-                                            let last_ts = *last_interviewer_speech_ms.lock().unwrap();
-                                            let is_continuation = last_ts > 0 && now_ms >= last_ts && (now_ms - last_ts) < 5000;
-
                                             let mut ll_guard = last_loopback_transcript.lock().unwrap();
-                                            if is_continuation && !ll_guard.is_empty() {
-                                                if !ll_guard.ends_with(trimmed) && !ll_guard.contains(trimmed) {
-                                                    ll_guard.push(' ');
-                                                    ll_guard.push_str(trimmed);
-                                                }
-                                            } else {
-                                                *ll_guard = trimmed.to_string();
-                                            }
+                                            *ll_guard = merge_transcript(&ll_guard, trimmed);
                                         }
                                         {
                                             let mut ts_guard = last_speech_timestamp.lock().unwrap();
@@ -352,7 +349,11 @@ impl AudioCaptureManager {
                                             fd_guard.push_str(&format!("[Interviewer]: {}", trimmed));
                                         }
                                         let mut guard = loopback_pcm_buffer.lock().unwrap();
-                                        guard.clear();
+                                        let retain_samples = (srate as f32 * 0.25) as usize;
+                                        if guard.len() > retain_samples {
+                                            let drain_len = guard.len() - retain_samples;
+                                            guard.drain(0..drain_len);
+                                        }
                                     }
                                 }
                                 Err(e) => {
@@ -373,7 +374,8 @@ impl AudioCaptureManager {
                     let min_samples = (srate as f32 * 0.4) as usize;
                     if samples.len() >= min_samples {
                         let rms = crate::stt_engine::calculate_rms(&samples);
-                        if rms < 0.003 {
+                        let mic_active_threshold = 0.0020;
+                        if rms < mic_active_threshold {
                             mic_silence_ticks += 1;
                             if mic_silence_ticks > 4 && samples.len() > (srate as usize * 3) {
                                 let mut guard = mic_pcm_buffer.lock().unwrap();
@@ -389,7 +391,7 @@ impl AudioCaptureManager {
                                         println!("[Audio] Candidate (Mic): \"{}\"", trimmed);
                                         {
                                             let mut lm_guard = last_mic_transcript.lock().unwrap();
-                                            *lm_guard = trimmed.to_string();
+                                            *lm_guard = merge_transcript(&lm_guard, trimmed);
                                         }
                                         {
                                             let mut ts_guard = last_speech_timestamp.lock().unwrap();
@@ -416,7 +418,11 @@ impl AudioCaptureManager {
                                             fd_guard.push_str(&format!("[Candidate]: {}", trimmed));
                                         }
                                         let mut guard = mic_pcm_buffer.lock().unwrap();
-                                        guard.clear();
+                                        let retain_samples = (srate as f32 * 0.25) as usize;
+                                        if guard.len() > retain_samples {
+                                            let drain_len = guard.len() - retain_samples;
+                                            guard.drain(0..drain_len);
+                                        }
                                     }
                                 }
                                 Err(e) => {
@@ -717,6 +723,43 @@ impl AudioCaptureManager {
             error_message: err,
         }
     }
+}
+
+/// Intelligently merges a new transcript slice into an existing question turn without losing context or repeating words.
+pub fn merge_transcript(existing: &str, new_chunk: &str) -> String {
+    let existing_trimmed = existing.trim();
+    let new_trimmed = new_chunk.trim();
+
+    if existing_trimmed.is_empty() {
+        return new_trimmed.to_string();
+    }
+    if new_trimmed.is_empty() {
+        return existing_trimmed.to_string();
+    }
+    if existing_trimmed == new_trimmed || existing_trimmed.ends_with(new_trimmed) {
+        return existing_trimmed.to_string();
+    }
+    if existing_trimmed.contains(new_trimmed) && new_trimmed.len() > 15 {
+        return existing_trimmed.to_string();
+    }
+
+    let existing_words: Vec<&str> = existing_trimmed.split_whitespace().collect();
+    let new_words: Vec<&str> = new_trimmed.split_whitespace().collect();
+
+    let max_overlap = existing_words.len().min(new_words.len());
+    for overlap_len in (1..=max_overlap).rev() {
+        let suffix = &existing_words[existing_words.len() - overlap_len..];
+        let prefix = &new_words[..overlap_len];
+        if suffix.iter().zip(prefix.iter()).all(|(a, b)| a.eq_ignore_ascii_case(b)) {
+            let non_overlapping = new_words[overlap_len..].join(" ");
+            if non_overlapping.is_empty() {
+                return existing_trimmed.to_string();
+            }
+            return format!("{} {}", existing_trimmed, non_overlapping);
+        }
+    }
+
+    format!("{} {}", existing_trimmed, new_trimmed)
 }
 
 /// Downmixes multi-channel PCM audio to mono f32 and appends to ring buffer.
