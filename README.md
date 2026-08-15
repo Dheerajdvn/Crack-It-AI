@@ -58,8 +58,8 @@ CrackIt AI is architected as a native, single-executable application combining a
 │  ┌─────────────────────────────────┐  ┌──────────────────────────────────────────────────┐  │
 │  │ 🎙️ Audio Capture Subsystem       │  │ 🖥️ Screen Vision & OCR Engine                    │  │
 │  │ - WASAPI Loopback (Interviewer) │  │ - WinRT OCR / Windows GDI Screen Capture          │  │
-│  │ - WASAPI Mic (Candidate Audio)  │  │ - Multi-Monitor Virtual Screen Matrix             │  │
-│  │ - Sub-100ms Whisper STT Stream  │  │ - Code & Algorithm Snippet Recognition            │  │
+│  │ - WASAPI Mic (Candidate Audio)  │  │ - RAII GdiCaptureGuard & WinRT Exception Isolation│  │
+│  │ - Sub-100ms Whisper STT Stream  │  │ - Multi-Monitor Virtual Screen Matrix             │  │
 │  └─────────────────────────────────┘  └──────────────────────────────────────────────────┘  │
 │                                                                                             │
 │  ┌─────────────────────────────────┐  ┌──────────────────────────────────────────────────┐  │
@@ -353,8 +353,18 @@ Copy-Item "target\release\CrackIt-AI.exe" "..\..\CrackIt AI.exe" -Force
 ### Q: Why did Gemini return an HTTP 404 model error?
 > **A:** Older models (e.g. `gemini-2.5-flash`) have been retired by Google. CrackIt AI automatically routes to active frontier models (`gemini-3.7-flash`, `gemini-3.6-flash`, `gemini-3.1-pro`).
 
-### Q: How do I reset the local database?
-> **A:** Delete or rename `%LOCALAPPDATA%\com.crackit.desktop\crackit.db`. CrackIt AI will recreate a fresh schema on next startup.
+### Q: How do I verify if Windows Native OCR Language Pack is installed?
+> **A:** Open Administrator PowerShell and run:
+> ```powershell
+> Get-WindowsCapability -Online | Where-Object Name -like "*Language.OCR*en-US*"
+> ```
+> If `State` shows `NotPresent`, install it by running: `Add-WindowsCapability -Online -Name "Language.OCR~~~en-US~0.0.1.0"`.
+
+### Q: How do I check application event logs in Windows Event Viewer?
+> **A:** Open PowerShell and run:
+> ```powershell
+> Get-WinEvent -FilterHashtable @{LogName='Application'; Level=2} -MaxEvents 10 | Where-Object { $_.Message -like "*CrackIt*" } | Format-List TimeCreated, Message
+> ```
 
 ---
 

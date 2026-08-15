@@ -10,6 +10,8 @@ pub mod process_manager;
 pub mod qdrant_client;
 pub mod screen_capture;
 pub mod stt_engine;
+pub mod text_utils;
+pub mod port_picker;
 
 use audio_capture::AudioCaptureManager;
 use commands::{
@@ -310,7 +312,7 @@ async fn send_message(
             conversation_id: id.clone(),
             role: "user".to_string(),
             content: content.clone(),
-            token_count: (content.len() / 4) as i32,
+            token_count: (content.chars().count() / 4) as i32,
             created_at: "".to_string(),
         };
         crate::database::create_message(&conn, &user_msg).map_err(|e| e.to_string())?;
@@ -393,7 +395,7 @@ async fn send_message(
             conversation_id: id.clone(),
             role: "assistant".to_string(),
             content: assistant_content.clone(),
-            token_count: (assistant_content.len() / 4) as i32,
+            token_count: (assistant_content.chars().count() / 4) as i32,
             created_at: "".to_string(),
         };
         crate::database::create_message(&conn, &assistant_msg).map_err(|e| e.to_string())?;
@@ -467,8 +469,8 @@ async fn ask_overlay_assist(
     let default_model = match provider_name.as_str() {
         "GEMINI" | "GOOGLE" => "gemini-3.7-flash",
         "GROQ" => "llama-3.3-70b-versatile",
-        "OPENAI" => "gpt-4o",
-        "ANTHROPIC" => "claude-sonnet-4.6",
+        "OPENAI" => "gpt-5.4",
+        "ANTHROPIC" => "claude-sonnet-5",
         _ => "gemini-3.7-flash",
     };
     let model = input.model.unwrap_or_else(|| default_model.to_string());
@@ -695,7 +697,11 @@ fn clear_screen_text(state: tauri::State<'_, AppState>) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let qdrant_port = 63332;
+    std::panic::set_hook(Box::new(|info| {
+        eprintln!("[CrackIt AI Panic] {}", info);
+    }));
+
+    let qdrant_port = crate::port_picker::find_free_port().unwrap_or(63332);
 
     let mut process_manager = ProcessManager::new(qdrant_port);
     if let Err(e) = process_manager.launch_sidecars() {

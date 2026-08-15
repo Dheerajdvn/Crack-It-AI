@@ -19,12 +19,10 @@ pub async fn fetch_models_for_provider(provider: &str, api_key: &str) -> Result<
 
     match norm.as_str() {
         "GEMINI" | "GOOGLE" => {
-            let url = format!(
-                "https://generativelanguage.googleapis.com/v1beta/models?key={}",
-                api_key.trim()
-            );
+            let url = "https://generativelanguage.googleapis.com/v1beta/models";
             let res = client
-                .get(&url)
+                .get(url)
+                .header("x-goog-api-key", api_key.trim())
                 .send()
                 .await
                 .map_err(|e| format!("Gemini API network error: {}", e))?;
@@ -167,6 +165,7 @@ pub fn normalize_gemini_model(model: &str) -> String {
         "gemini-3.7-flash" | "gemini-3.6-flash" | "gemini-3.5-flash" | "gemini-3.1-pro" => clean,
         "gemini-2.5-flash" | "gemini-1.5-flash" | "gemini-flash" | "gemini-flash-latest" => "gemini-3.7-flash".to_string(),
         "gemini-2.5-pro" | "gemini-1.5-pro" | "gemini-pro" | "gemini-pro-latest" => "gemini-3.1-pro".to_string(),
+        m if m.starts_with("gemini-") || m.starts_with("learnlm") => clean, // Pass through valid Gemini model IDs
         m if m.contains("pro") => "gemini-3.1-pro".to_string(),
         _ => "gemini-3.7-flash".to_string(),
     }
@@ -175,7 +174,8 @@ pub fn normalize_gemini_model(model: &str) -> String {
 pub fn normalize_openai_model(model: &str) -> String {
     let clean = model.trim().to_lowercase();
     match clean.as_str() {
-        "gpt-5.4" | "gpt-4o" | "gpt-4o-mini" | "o3-mini" => clean,
+        "gpt-5.4" | "gpt-5.6-sol" | "gpt-4o" | "gpt-4o-mini" | "o4-mini" | "o3-mini" => clean,
+        m if m.starts_with("gpt-") || m.starts_with("o1") || m.starts_with("o3") || m.starts_with("o4") || m.starts_with("chatgpt") => clean,
         _ => "gpt-4o".to_string(),
     }
 }
@@ -183,15 +183,20 @@ pub fn normalize_openai_model(model: &str) -> String {
 pub fn normalize_anthropic_model(model: &str) -> String {
     let clean = model.trim().to_lowercase();
     match clean.as_str() {
-        "claude-sonnet-4.6" | "claude-opus-4.6" | "claude-3-5-sonnet-20241022" | "claude-3-5-haiku-20241022" => clean,
-        _ => "claude-sonnet-4.6".to_string(),
+        "claude-sonnet-5" | "claude-opus-5" | "claude-fable-5" | "claude-haiku-4-5"
+        | "claude-sonnet-4.6" | "claude-opus-4.6"
+        | "claude-3-7-sonnet-20250219" | "claude-3-5-sonnet-20241022" | "claude-3-5-haiku-20241022" => clean,
+        m if m.starts_with("claude-") => clean, // Pass through valid Claude model IDs
+        _ => "claude-sonnet-5".to_string(),
     }
 }
 
 pub fn normalize_groq_model(model: &str) -> String {
     let clean = model.trim().to_lowercase();
     match clean.as_str() {
-        "gpt-oss-120b" | "llama-3.3-70b-versatile" | "deepseek-r1-distill-llama-70b" | "mixtral-8x7b-32768" => clean,
+        "gpt-oss-120b" | "llama-3.3-70b-versatile" | "llama-4-scout-17b"
+        | "deepseek-r1-distill-llama-70b" | "llama-3.1-8b-instant" | "mixtral-8x7b-32768" => clean,
+        m if m.starts_with("llama-") || m.starts_with("mixtral-") || m.starts_with("deepseek-") || m.starts_with("whisper-") => clean,
         _ => "llama-3.3-70b-versatile".to_string(),
     }
 }
@@ -259,6 +264,7 @@ pub async fn stream_openai_response(
 
     let mut response = res.bytes_stream().eventsource();
     let mut full_content = String::new();
+    let mut last_stream_error: Option<String> = None;
 
     while let Some(event_result) = response.next().await {
         match event_result {
@@ -283,7 +289,14 @@ pub async fn stream_openai_response(
             }
             Err(e) => {
                 eprintln!("OpenAI EventSource error: {}", e);
+                last_stream_error = Some(format!("Stream interrupted: {}", e));
             }
+        }
+    }
+
+    if full_content.is_empty() {
+        if let Some(err) = last_stream_error {
+            return Err(err);
         }
     }
 
@@ -300,9 +313,19 @@ pub async fn stream_groq_response(
     let client = Client::new();
     let valid_model = normalize_groq_model(model);
 
+    // Strip image_base64 fields — Groq doesn't support multimodal vision
+    let formatted_messages: Vec<Value> = messages
+        .into_iter()
+        .map(|msg| {
+            let role = msg.get("role").and_then(|r| r.as_str()).unwrap_or("user");
+            let text = msg.get("content").and_then(|c| c.as_str()).unwrap_or("");
+            json!({ "role": role, "content": text })
+        })
+        .collect();
+
     let payload = json!({
         "model": valid_model,
-        "messages": messages,
+        "messages": formatted_messages,
         "stream": true,
     });
 
@@ -322,6 +345,7 @@ pub async fn stream_groq_response(
 
     let mut response = res.bytes_stream().eventsource();
     let mut full_content = String::new();
+    let mut last_stream_error: Option<String> = None;
 
     while let Some(event_result) = response.next().await {
         match event_result {
@@ -346,7 +370,14 @@ pub async fn stream_groq_response(
             }
             Err(e) => {
                 eprintln!("Groq EventSource error: {}", e);
+                last_stream_error = Some(format!("Stream interrupted: {}", e));
             }
+        }
+    }
+
+    if full_content.is_empty() {
+        if let Some(err) = last_stream_error {
+            return Err(err);
         }
     }
 
@@ -417,12 +448,13 @@ pub async fn stream_gemini_response(
     let payload = Value::Object(payload_map);
 
     let url = format!(
-        "https://generativelanguage.googleapis.com/v1beta/models/{}:streamGenerateContent?alt=sse&key={}",
-        valid_model, api_key
+        "https://generativelanguage.googleapis.com/v1beta/models/{}:streamGenerateContent?alt=sse",
+        valid_model
     );
 
     let res = client
         .post(&url)
+        .header("x-goog-api-key", api_key)
         .json(&payload)
         .send()
         .await
@@ -436,6 +468,7 @@ pub async fn stream_gemini_response(
 
     let mut response = res.bytes_stream().eventsource();
     let mut full_content = String::new();
+    let mut last_stream_error: Option<String> = None;
 
     while let Some(event_result) = response.next().await {
         match event_result {
@@ -460,7 +493,14 @@ pub async fn stream_gemini_response(
             }
             Err(e) => {
                 eprintln!("Gemini EventSource error: {}", e);
+                last_stream_error = Some(format!("Stream interrupted: {}", e));
             }
+        }
+    }
+
+    if full_content.is_empty() {
+        if let Some(err) = last_stream_error {
+            return Err(err);
         }
     }
 
@@ -485,7 +525,10 @@ pub async fn stream_anthropic_response(
         let image_b64 = msg.get("image_base64").and_then(|i| i.as_str());
 
         if role == "system" {
-            system_prompt = text.to_string();
+            if !system_prompt.is_empty() {
+                system_prompt.push_str("\n\n");
+            }
+            system_prompt.push_str(text);
         } else if let Some(b64) = image_b64 {
             if !b64.trim().is_empty() {
                 anthropic_messages.push(json!({
@@ -544,6 +587,7 @@ pub async fn stream_anthropic_response(
 
     let mut response = res.bytes_stream().eventsource();
     let mut full_content = String::new();
+    let mut last_stream_error: Option<String> = None;
 
     while let Some(event_result) = response.next().await {
         match event_result {
@@ -564,9 +608,54 @@ pub async fn stream_anthropic_response(
             }
             Err(e) => {
                 eprintln!("Anthropic EventSource error: {}", e);
+                last_stream_error = Some(format!("Stream interrupted: {}", e));
             }
         }
     }
 
+    if full_content.is_empty() {
+        if let Some(err) = last_stream_error {
+            return Err(err);
+        }
+    }
+
     Ok(full_content)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_normalize_gemini_models() {
+        assert_eq!(normalize_gemini_model("gemini-3.7-flash"), "gemini-3.7-flash");
+        assert_eq!(normalize_gemini_model("gemini-3.1-pro"), "gemini-3.1-pro");
+        assert_eq!(normalize_gemini_model("gemini-pro"), "gemini-3.1-pro");
+        assert_eq!(normalize_gemini_model("gemini-flash"), "gemini-3.7-flash");
+        assert_eq!(normalize_gemini_model("unknown-custom"), "gemini-3.7-flash");
+    }
+
+    #[test]
+    fn test_normalize_openai_models() {
+        assert_eq!(normalize_openai_model("gpt-5.4"), "gpt-5.4");
+        assert_eq!(normalize_openai_model("gpt-4o"), "gpt-4o");
+        assert_eq!(normalize_openai_model("o4-mini"), "o4-mini");
+        assert_eq!(normalize_openai_model("unknown"), "gpt-4o");
+    }
+
+    #[test]
+    fn test_normalize_anthropic_models() {
+        assert_eq!(normalize_anthropic_model("claude-sonnet-5"), "claude-sonnet-5");
+        assert_eq!(normalize_anthropic_model("claude-opus-5"), "claude-opus-5");
+        assert_eq!(normalize_anthropic_model("claude-sonnet-4.6"), "claude-sonnet-4.6");
+        assert_eq!(normalize_anthropic_model("custom"), "claude-sonnet-5");
+    }
+
+    #[test]
+    fn test_normalize_groq_models() {
+        assert_eq!(normalize_groq_model("llama-3.3-70b-versatile"), "llama-3.3-70b-versatile");
+        assert_eq!(normalize_groq_model("gpt-oss-120b"), "gpt-oss-120b");
+        assert_eq!(normalize_groq_model("llama-4-scout-17b"), "llama-4-scout-17b");
+        assert_eq!(normalize_groq_model("unknown"), "llama-3.3-70b-versatile");
+    }
 }

@@ -73,9 +73,9 @@ impl ScreenCaptureManager {
             let last_err_clone = self.last_error.clone();
             let interval = self.sample_interval_secs;
 
-            tokio::spawn(async move {
+            tauri::async_runtime::spawn(async move {
                 while *active_clone.lock().unwrap() {
-                    let ocr_result = tokio::task::spawn_blocking(move || {
+                    let ocr_result = tokio::task::spawn_blocking(|| {
                         capture_screen_with_image()
                     })
                     .await;
@@ -191,12 +191,6 @@ pub fn to_base64(data: &[u8]) -> String {
     result
 }
 
-#[link(name = "ole32")]
-extern "system" {
-    fn RoInitialize(initType: i32) -> i32;
-    fn RoUninitialize();
-}
-
 type HDC = *mut core::ffi::c_void;
 type HBITMAP = *mut core::ffi::c_void;
 type HWND = *mut core::ffi::c_void;
@@ -238,7 +232,6 @@ extern "system" {
     ) -> i32;
 }
 
-const RO_INIT_MULTITHREADED: i32 = 1;
 const SRCCOPY: u32 = 0x00CC0020;
 const SM_CXSCREEN: i32 = 0;
 const SM_CYSCREEN: i32 = 1;
@@ -246,25 +239,19 @@ const DIB_RGB_COLORS: u32 = 0;
 const BI_RGB: u32 = 0;
 
 struct ComGuard {
-    winrt_init: bool,
     com_init: bool,
 }
 
 impl ComGuard {
     fn new() -> Self {
         unsafe {
-            let hr_ro = RoInitialize(RO_INIT_MULTITHREADED);
-            let winrt_ok = hr_ro == 0 || hr_ro == 1;
-
             let hr_com = windows_sys::Win32::System::Com::CoInitializeEx(
                 std::ptr::null_mut(),
                 windows_sys::Win32::System::Com::COINIT_MULTITHREADED as u32,
             );
-            let com_ok = hr_com == 0 || hr_com == 1;
-
+            // S_OK (0) means initialized successfully on this thread
             ComGuard {
-                winrt_init: winrt_ok,
-                com_init: com_ok,
+                com_init: hr_com == 0,
             }
         }
     }
@@ -273,11 +260,69 @@ impl ComGuard {
 impl Drop for ComGuard {
     fn drop(&mut self) {
         unsafe {
-            if self.winrt_init {
-                RoUninitialize();
-            }
             if self.com_init {
                 windows_sys::Win32::System::Com::CoUninitialize();
+            }
+        }
+    }
+}
+
+/// RAII Guard that manages GDI device contexts and bitmaps safely.
+/// Guarantees all GDI handles are released in proper reverse order on Drop.
+struct GdiCaptureGuard {
+    hdc_screen: HDC,
+    mem_dc: HDC,
+    mem_bitmap: HBITMAP,
+    old_bitmap: HGDIOBJ,
+}
+
+impl GdiCaptureGuard {
+    fn new(width: i32, height: i32) -> Result<Self, String> {
+        unsafe {
+            let hdc_screen = GetDC(std::ptr::null_mut());
+            if hdc_screen.is_null() {
+                return Err("Failed to get desktop DC".into());
+            }
+
+            let mem_dc = CreateCompatibleDC(hdc_screen);
+            if mem_dc.is_null() {
+                ReleaseDC(std::ptr::null_mut(), hdc_screen);
+                return Err("Failed to create compatible DC".into());
+            }
+
+            let mem_bitmap = CreateCompatibleBitmap(hdc_screen, width, height);
+            if mem_bitmap.is_null() {
+                DeleteDC(mem_dc);
+                ReleaseDC(std::ptr::null_mut(), hdc_screen);
+                return Err("Failed to create compatible bitmap".into());
+            }
+
+            let old_bitmap = SelectObject(mem_dc, mem_bitmap);
+
+            Ok(GdiCaptureGuard {
+                hdc_screen,
+                mem_dc,
+                mem_bitmap,
+                old_bitmap,
+            })
+        }
+    }
+}
+
+impl Drop for GdiCaptureGuard {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.mem_dc.is_null() {
+                if !self.old_bitmap.is_null() {
+                    SelectObject(self.mem_dc, self.old_bitmap);
+                }
+                if !self.mem_bitmap.is_null() {
+                    DeleteObject(self.mem_bitmap);
+                }
+                DeleteDC(self.mem_dc);
+            }
+            if !self.hdc_screen.is_null() {
+                ReleaseDC(std::ptr::null_mut(), self.hdc_screen);
             }
         }
     }
@@ -298,42 +343,25 @@ pub fn capture_screen_with_image() -> Result<(String, String), String> {
 }
 
 fn capture_screen_internal() -> Result<(String, String), String> {
+    let width = unsafe { GetSystemMetrics(SM_CXSCREEN) };
+    let height = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+    if width <= 0 || height <= 0 {
+        return Err("Failed to determine screen metrics".into());
+    }
+
+    let gdi = GdiCaptureGuard::new(width, height)?;
+
+    let pixel_count = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|wh| wh.checked_mul(4))
+        .ok_or_else(|| "Screen metrics arithmetic overflow".to_string())?;
+    let mut pixels = vec![0u8; pixel_count];
+
     unsafe {
-        let raw_screen_dc = GetDC(std::ptr::null_mut());
-        let hdc_screen = ((raw_screen_dc as usize) & 0xFFFFFFFF) as HDC;
-        if hdc_screen.is_null() {
-            return Err("Failed to get desktop DC".into());
+        let blt_result = BitBlt(gdi.mem_dc, 0, 0, width, height, gdi.hdc_screen, 0, 0, SRCCOPY);
+        if blt_result == 0 {
+            return Err("BitBlt screen capture failed".into());
         }
-
-        let width = GetSystemMetrics(SM_CXSCREEN);
-        let height = GetSystemMetrics(SM_CYSCREEN);
-        if width <= 0 || height <= 0 {
-            ReleaseDC(std::ptr::null_mut(), hdc_screen);
-            return Err("Failed to determine screen metrics".into());
-        }
-
-        let raw_mem_dc = CreateCompatibleDC(hdc_screen);
-        let mem_dc = ((raw_mem_dc as usize) & 0xFFFFFFFF) as HDC;
-        if mem_dc.is_null() {
-            ReleaseDC(std::ptr::null_mut(), hdc_screen);
-            return Err("Failed to create compatible DC".into());
-        }
-
-        let raw_mem_bitmap = CreateCompatibleBitmap(hdc_screen, width, height);
-        let mem_bitmap = ((raw_mem_bitmap as usize) & 0xFFFFFFFF) as HBITMAP;
-        if mem_bitmap.is_null() {
-            DeleteDC(mem_dc);
-            ReleaseDC(std::ptr::null_mut(), hdc_screen);
-            return Err("Failed to create compatible bitmap".into());
-        }
-
-        let raw_old_bitmap = SelectObject(mem_dc, mem_bitmap);
-        let old_bitmap = ((raw_old_bitmap as usize) & 0xFFFFFFFF) as HGDIOBJ;
-
-        let blt_result = BitBlt(mem_dc, 0, 0, width, height, hdc_screen, 0, 0, SRCCOPY);
-
-        let pixel_count = (width as usize) * (height as usize) * 4;
-        let mut pixels = vec![0u8; pixel_count];
 
         let mut bmi: BITMAPINFO = std::mem::zeroed();
         bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
@@ -344,8 +372,8 @@ fn capture_screen_internal() -> Result<(String, String), String> {
         bmi.bmiHeader.biCompression = BI_RGB;
 
         let scan_lines = GetDIBits(
-            mem_dc,
-            mem_bitmap,
+            gdi.mem_dc,
+            gdi.mem_bitmap,
             0,
             height as u32,
             pixels.as_mut_ptr() as *mut _,
@@ -353,19 +381,10 @@ fn capture_screen_internal() -> Result<(String, String), String> {
             DIB_RGB_COLORS,
         );
 
-        // Always clean up GDI resources
-        SelectObject(mem_dc, old_bitmap);
-        DeleteObject(mem_bitmap);
-        DeleteDC(mem_dc);
-        ReleaseDC(std::ptr::null_mut(), hdc_screen);
-
-        if blt_result == 0 {
-            return Err("BitBlt screen capture failed".into());
-        }
-
         if scan_lines == 0 {
             return Err("GetDIBits failed to extract pixel data".into());
         }
+    }
 
         // Convert to WinRT SoftwareBitmap via DataWriter
         let stream = InMemoryRandomAccessStream::new()
@@ -392,13 +411,21 @@ fn capture_screen_internal() -> Result<(String, String), String> {
         let ocr_text = crate::ocr_engine::OcrEngineWrapper::extract_text_from_bitmap(&bitmap)
             .unwrap_or_default();
 
-        // 2. Encode to JPEG in-memory
+        // 2. Encode to JPEG in-memory safely
+        let jpeg_b64 = encode_jpeg_base64_safe(&bitmap);
+
+        Ok((ocr_text, jpeg_b64))
+}
+
+fn encode_jpeg_base64_safe(bitmap: &SoftwareBitmap) -> String {
+    let bitmap_ref = std::panic::AssertUnwindSafe(bitmap);
+    let result = std::panic::catch_unwind(move || {
         let mut jpeg_b64 = String::new();
         if let Ok(stream_out) = InMemoryRandomAccessStream::new() {
             if let Ok(jpeg_id) = BitmapEncoder::JpegEncoderId() {
                 if let Ok(encoder_async) = BitmapEncoder::CreateAsync(jpeg_id, &stream_out) {
                     if let Ok(encoder) = encoder_async.get() {
-                        if encoder.SetSoftwareBitmap(&bitmap).is_ok() {
+                        if encoder.SetSoftwareBitmap(*bitmap_ref).is_ok() {
                             if let Ok(flush_async) = encoder.FlushAsync() {
                                 if flush_async.get().is_ok() {
                                     if let Ok(size) = stream_out.Size() {
@@ -418,15 +445,25 @@ fn capture_screen_internal() -> Result<(String, String), String> {
                 }
             }
         }
+        jpeg_b64
+    });
 
-        Ok((ocr_text, jpeg_b64))
-    }
+    result.unwrap_or_default()
 }
 
 /// Standalone GDI screen capture & OCR helper.
 pub fn capture_screen_and_ocr() -> Result<String, String> {
     let (text, _) = capture_screen_with_image()?;
     Ok(text)
+}
+
+/// Helper to get the primary screen dimensions for diagnostic reporting.
+pub fn get_screen_dimensions() -> (i32, i32) {
+    unsafe {
+        let width = GetSystemMetrics(SM_CXSCREEN);
+        let height = GetSystemMetrics(SM_CYSCREEN);
+        (width, height)
+    }
 }
 
 #[cfg(test)]

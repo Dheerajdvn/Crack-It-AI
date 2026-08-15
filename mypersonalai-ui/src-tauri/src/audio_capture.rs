@@ -67,6 +67,7 @@ pub struct AudioCaptureManager {
     pub stt_engine: SttEngineWrapper,
     pub mic_noise_floor: Arc<Mutex<f32>>,
     pub loopback_noise_floor: Arc<Mutex<f32>>,
+    pub transcription_worker_active: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl AudioCaptureManager {
@@ -91,6 +92,7 @@ impl AudioCaptureManager {
             stt_engine: SttEngineWrapper::new(Default::default()),
             mic_noise_floor: Arc::new(Mutex::new(0.005)),
             loopback_noise_floor: Arc::new(Mutex::new(0.005)),
+            transcription_worker_active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
     }
 
@@ -241,7 +243,14 @@ impl AudioCaptureManager {
     }
 
     /// Spawns a background worker that transcribes both Microphone (Candidate) and Loopback (Interviewer).
+    /// Guarded by an atomic flag to prevent spawning duplicate workers.
     pub fn ensure_transcription_worker(&self) {
+        // Prevent spawning multiple workers
+        if self.transcription_worker_active.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            println!("[Audio] Transcription worker already active, skipping duplicate spawn");
+            return;
+        }
+
         let mic_active = self.mic_active.clone();
         let loopback_active = self.loopback_active.clone();
         let mic_pcm_buffer = self.mic_pcm_buffer.clone();
@@ -256,6 +265,7 @@ impl AudioCaptureManager {
         let mic_sample_rate_arc = self.mic_sample_rate.clone();
         let loopback_sample_rate_arc = self.loopback_sample_rate.clone();
         let stt_engine = self.stt_engine.clone();
+        let worker_flag = self.transcription_worker_active.clone();
 
         std::thread::spawn(move || {
             println!("[Audio] Dual-stream background STT worker spawned");
@@ -434,6 +444,7 @@ impl AudioCaptureManager {
                 }
             }
             println!("[Audio] Dual-stream background STT worker stopped");
+            worker_flag.store(false, std::sync::atomic::Ordering::SeqCst);
         });
     }
 

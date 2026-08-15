@@ -113,10 +113,12 @@ fn create_windows_job_object() -> Result<Option<HANDLE>, String> {
 #[cfg(target_os = "windows")]
 fn assign_process_to_job(job: HANDLE, pid: u32) {
     unsafe {
+        use windows_sys::Win32::Foundation::CloseHandle;
         use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE};
         let process_handle = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid);
         if process_handle != 0 {
             let _ = AssignProcessToJobObject(job, process_handle);
+            CloseHandle(process_handle);
         }
     }
 }

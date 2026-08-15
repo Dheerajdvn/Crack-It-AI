@@ -48,7 +48,7 @@ pub fn get_sidecar_info(app_state: State<'_, AppState>) -> Result<SidecarInfoRes
 }
 
 #[tauri::command]
-pub async fn save_provider_credential(
+pub fn save_provider_credential(
     provider: String,
     api_key: String,
     _app_state: State<'_, AppState>,
@@ -63,7 +63,7 @@ pub async fn save_provider_credential(
 }
 
 #[tauri::command]
-pub async fn delete_provider_credential(
+pub fn delete_provider_credential(
     provider: String,
     _app_state: State<'_, AppState>,
 ) -> Result<CredentialStatusResponse, String> {
@@ -183,10 +183,11 @@ pub struct ScreenTestResult {
 
 #[tauri::command]
 pub fn capture_screen_test() -> ScreenTestResult {
+    let (width, height) = crate::screen_capture::get_screen_dimensions();
     match crate::screen_capture::capture_screen_and_ocr() {
         Ok(text) => ScreenTestResult {
-            width: 1920,
-            height: 1080,
+            width,
+            height,
             buffer_size: text.len(),
             bitblt_succeeded: true,
             software_bitmap_succeeded: true,
@@ -196,8 +197,8 @@ pub fn capture_screen_test() -> ScreenTestResult {
             error: None,
         },
         Err(e) => ScreenTestResult {
-            width: 0,
-            height: 0,
+            width,
+            height,
             buffer_size: 0,
             bitblt_succeeded: false,
             software_bitmap_succeeded: false,
@@ -577,19 +578,20 @@ pub async fn capture_screen_vision_snapshot(
     _state: tauri::State<'_, AppState>,
 ) -> Result<VisionSnapshotResult, String> {
     tokio::task::spawn_blocking(move || {
+        let (width, height) = crate::screen_capture::get_screen_dimensions();
         match crate::screen_capture::capture_screen_with_image() {
             Ok((ocr_text, image_b64)) => Ok(VisionSnapshotResult {
                 image_base64: image_b64,
                 ocr_text,
-                width: 0,
-                height: 0,
+                width: width as u32,
+                height: height as u32,
                 error: None,
             }),
             Err(e) => Ok(VisionSnapshotResult {
                 image_base64: String::new(),
                 ocr_text: String::new(),
-                width: 0,
-                height: 0,
+                width: width as u32,
+                height: height as u32,
                 error: Some(e),
             }),
         }
@@ -599,7 +601,7 @@ pub async fn capture_screen_vision_snapshot(
 }
 
 #[tauri::command]
-pub async fn list_star_stories(
+pub fn list_star_stories(
     state: tauri::State<'_, AppState>,
 ) -> Result<Vec<crate::database::StarStory>, String> {
     let conn = state.db_conn.lock().unwrap();
@@ -607,7 +609,7 @@ pub async fn list_star_stories(
 }
 
 #[tauri::command]
-pub async fn create_star_story(
+pub fn create_star_story(
     state: tauri::State<'_, AppState>,
     story: crate::database::StarStory,
 ) -> Result<bool, String> {
@@ -617,7 +619,7 @@ pub async fn create_star_story(
 }
 
 #[tauri::command]
-pub async fn delete_star_story(
+pub fn delete_star_story(
     state: tauri::State<'_, AppState>,
     id: String,
 ) -> Result<bool, String> {
@@ -627,7 +629,7 @@ pub async fn delete_star_story(
 }
 
 #[tauri::command]
-pub async fn list_mock_interview_sessions(
+pub fn list_mock_interview_sessions(
     state: tauri::State<'_, AppState>,
 ) -> Result<Vec<crate::database::MockInterviewSession>, String> {
     let conn = state.db_conn.lock().unwrap();
@@ -635,7 +637,7 @@ pub async fn list_mock_interview_sessions(
 }
 
 #[tauri::command]
-pub async fn save_mock_interview_session(
+pub fn save_mock_interview_session(
     state: tauri::State<'_, AppState>,
     session: crate::database::MockInterviewSession,
 ) -> Result<bool, String> {
@@ -645,7 +647,7 @@ pub async fn save_mock_interview_session(
 }
 
 #[tauri::command]
-pub async fn delete_mock_interview_session(
+pub fn delete_mock_interview_session(
     state: tauri::State<'_, AppState>,
     id: String,
 ) -> Result<bool, String> {

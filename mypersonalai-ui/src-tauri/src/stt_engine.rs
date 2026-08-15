@@ -221,55 +221,9 @@ pub fn calculate_rms(samples: &[f32]) -> f32 {
 }
 
 pub fn compute_transcript_similarity(s1: &str, s2: &str) -> f64 {
-    let s1_trimmed = s1.trim();
-    let s2_trimmed = s2.trim();
-
-    if s1_trimmed.is_empty() && s2_trimmed.is_empty() {
-        return 1.0;
-    }
-    if s1_trimmed.is_empty() || s2_trimmed.is_empty() {
-        return 0.0;
-    }
-    if s1_trimmed == s2_trimmed {
-        return 1.0;
-    }
-
-    let len1 = s1_trimmed.chars().count();
-    let len2 = s2_trimmed.chars().count();
-    let max_len = len1.max(len2);
-
-    let dist = levenshtein_distance(s1_trimmed, s2_trimmed);
-    1.0 - (dist as f64 / max_len as f64)
+    crate::text_utils::compute_string_similarity(s1, s2)
 }
 
 pub fn is_duplicate_transcript(previous: &str, current: &str, change_threshold: f64) -> bool {
-    let similarity = compute_transcript_similarity(previous, current);
-    let difference = 1.0 - similarity;
-    difference < change_threshold
-}
-
-fn levenshtein_distance(s1: &str, s2: &str) -> usize {
-    let v1: Vec<char> = s1.chars().collect();
-    let v2: Vec<char> = s2.chars().collect();
-
-    let len1 = v1.len();
-    let len2 = v2.len();
-
-    let mut column: Vec<usize> = (0..=len2).collect();
-
-    for i in 1..=len1 {
-        let mut previous_diagonal = column[0];
-        column[0] = i;
-
-        for j in 1..=len2 {
-            let old_column_j = column[j];
-            let cost = if v1[i - 1] == v2[j - 1] { 0 } else { 1 };
-            column[j] = (column[j] + 1)
-                .min(column[j - 1] + 1)
-                .min(previous_diagonal + cost);
-            previous_diagonal = old_column_j;
-        }
-    }
-
-    column[len2]
+    crate::text_utils::is_duplicate_transcript(previous, current, change_threshold)
 }

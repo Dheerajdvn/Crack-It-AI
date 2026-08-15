@@ -59,6 +59,12 @@ pub fn init_db() -> Result<Connection, rusqlite::Error> {
     // Enable foreign keys
     conn.execute("PRAGMA foreign_keys = ON;", [])?;
 
+    // Auto-migrate old documents schema to new names
+    let _ = conn.execute("ALTER TABLE documents RENAME COLUMN file_name TO title", []);
+    let _ = conn.execute("ALTER TABLE documents RENAME COLUMN file_path TO content", []);
+    let _ = conn.execute("ALTER TABLE documents RENAME COLUMN file_type TO doc_type", []);
+    let _ = conn.execute("ALTER TABLE documents RENAME COLUMN file_hash TO content_hash", []);
+
     let schema = r#"
 -- 1. Core Profile Memory
 CREATE TABLE IF NOT EXISTS user_profile (
@@ -100,15 +106,15 @@ CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id
 -- 4. Ingested Documents (RAG Semantic Knowledge foundation)
 CREATE TABLE IF NOT EXISTS documents (
     id VARCHAR(36) PRIMARY KEY,
-    file_name VARCHAR(255) NOT NULL,
-    file_path TEXT NOT NULL,
-    file_type VARCHAR(50) NOT NULL,
-    file_hash VARCHAR(64) NOT NULL,
+    title VARCHAR(255) NOT NULL,
+    content TEXT NOT NULL,
+    doc_type VARCHAR(50) NOT NULL,
+    content_hash VARCHAR(64) NOT NULL,
     chunk_count INT NOT NULL DEFAULT 0,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_hash ON documents(file_hash);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_hash ON documents(content_hash);
 
 -- 5. Document Chunks (RAG Semantic Knowledge foundation)
 CREATE TABLE IF NOT EXISTS document_chunks (
@@ -400,7 +406,7 @@ pub fn save_user_profile(conn: &Connection, profile: &UserProfileData) -> Result
 
 pub fn list_knowledge_documents(conn: &Connection) -> Result<Vec<KnowledgeDocument>> {
     let mut stmt = conn.prepare(
-        "SELECT id, file_name, file_type, file_path, created_at FROM documents ORDER BY created_at DESC",
+        "SELECT id, title, doc_type, content, created_at FROM documents ORDER BY created_at DESC",
     )?;
     let iter = stmt.query_map([], |row| {
         Ok(KnowledgeDocument {
@@ -420,7 +426,7 @@ pub fn list_knowledge_documents(conn: &Connection) -> Result<Vec<KnowledgeDocume
 
 pub fn create_knowledge_document(conn: &Connection, doc: &KnowledgeDocument) -> Result<()> {
     conn.execute(
-        "INSERT INTO documents (id, file_name, file_type, file_path, file_hash, chunk_count)
+        "INSERT INTO documents (id, title, doc_type, content, content_hash, chunk_count)
          VALUES (?1, ?2, ?3, ?4, ?1, 1)",
         params![doc.id, doc.title, doc.doc_type, doc.content],
     )?;
@@ -583,4 +589,189 @@ pub fn save_mock_interview_session(conn: &Connection, session: &MockInterviewSes
 pub fn delete_mock_interview_session(conn: &Connection, id: &str) -> Result<()> {
     conn.execute("DELETE FROM mock_interview_sessions WHERE id = ?1", params![id])?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn setup_test_db() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute("PRAGMA foreign_keys = ON;", []).unwrap();
+
+        let schema = r#"
+        CREATE TABLE IF NOT EXISTS conversations (
+            id VARCHAR(36) PRIMARY KEY,
+            title VARCHAR(255) NOT NULL,
+            provider VARCHAR(50) NOT NULL DEFAULT 'OPENAI',
+            model VARCHAR(100) NOT NULL DEFAULT 'gpt-4o-mini',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS messages (
+            id VARCHAR(36) PRIMARY KEY,
+            conversation_id VARCHAR(36) NOT NULL,
+            role VARCHAR(20) NOT NULL,
+            content TEXT NOT NULL,
+            token_count INT DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS user_profile (
+            id VARCHAR(36) PRIMARY KEY,
+            category VARCHAR(50) NOT NULL,
+            attribute_key VARCHAR(100) NOT NULL,
+            attribute_value TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(category, attribute_key)
+        );
+        CREATE TABLE IF NOT EXISTS documents (
+            id VARCHAR(36) PRIMARY KEY,
+            title VARCHAR(255) NOT NULL,
+            content TEXT NOT NULL,
+            doc_type VARCHAR(50) NOT NULL,
+            content_hash VARCHAR(64) NOT NULL,
+            chunk_count INT NOT NULL DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS star_stories (
+            id VARCHAR(36) PRIMARY KEY,
+            title VARCHAR(255) NOT NULL,
+            target_company VARCHAR(100) DEFAULT '',
+            leadership_principle VARCHAR(150) DEFAULT '',
+            situation TEXT NOT NULL,
+            task TEXT NOT NULL,
+            action TEXT NOT NULL,
+            result TEXT NOT NULL,
+            key_learnings TEXT DEFAULT '',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS mock_interview_sessions (
+            id VARCHAR(36) PRIMARY KEY,
+            title VARCHAR(255) NOT NULL,
+            target_role VARCHAR(100) NOT NULL,
+            track VARCHAR(50) NOT NULL,
+            difficulty VARCHAR(50) NOT NULL,
+            overall_score INT DEFAULT 0,
+            technical_depth_score INT DEFAULT 0,
+            communication_score INT DEFAULT 0,
+            structure_score INT DEFAULT 0,
+            tradeoffs_score INT DEFAULT 0,
+            strengths TEXT,
+            blindspots TEXT,
+            recommendations TEXT,
+            transcript_json TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        "#;
+        conn.execute_batch(schema).unwrap();
+        conn
+    }
+
+    #[test]
+    fn test_conversation_and_message_crud() {
+        let conn = setup_test_db();
+        let conv = Conversation {
+            id: "c1".to_string(),
+            title: "Test Conversation".to_string(),
+            provider: "GEMINI".to_string(),
+            model: "gemini-3.7-flash".to_string(),
+            created_at: "".to_string(),
+            updated_at: "".to_string(),
+            messages: None,
+        };
+        create_conversation(&conn, &conv).unwrap();
+
+        let list = list_conversations(&conn).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].title, "Test Conversation");
+
+        let msg = Message {
+            id: "m1".to_string(),
+            conversation_id: "c1".to_string(),
+            role: "user".to_string(),
+            content: "Hello AI".to_string(),
+            token_count: 2,
+            created_at: "".to_string(),
+        };
+        create_message(&conn, &msg).unwrap();
+
+        let msgs = get_messages_for_conversation(&conn, "c1").unwrap();
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0].content, "Hello AI");
+
+        // Test ON DELETE CASCADE
+        delete_conversation(&conn, "c1").unwrap();
+        let msgs_after = get_messages_for_conversation(&conn, "c1").unwrap();
+        assert_eq!(msgs_after.len(), 0);
+    }
+
+    #[test]
+    fn test_knowledge_document_crud() {
+        let conn = setup_test_db();
+        let doc = KnowledgeDocument {
+            id: "d1".to_string(),
+            title: "System Design Cheat Sheet".to_string(),
+            doc_type: "text".to_string(),
+            content: "CAP Theorem: Consistency, Availability, Partition Tolerance".to_string(),
+            created_at: "".to_string(),
+        };
+        create_knowledge_document(&conn, &doc).unwrap();
+
+        let docs = list_knowledge_documents(&conn).unwrap();
+        assert_eq!(docs.len(), 1);
+        assert_eq!(docs[0].title, "System Design Cheat Sheet");
+        assert_eq!(docs[0].content, "CAP Theorem: Consistency, Availability, Partition Tolerance");
+
+        delete_knowledge_document(&conn, "d1").unwrap();
+        let docs_after = list_knowledge_documents(&conn).unwrap();
+        assert_eq!(docs_after.len(), 0);
+    }
+
+    #[test]
+    fn test_star_story_crud() {
+        let conn = setup_test_db();
+        let story = StarStory {
+            id: "s1".to_string(),
+            title: "Scaled Microservices".to_string(),
+            target_company: "Google".to_string(),
+            leadership_principle: "Customer Obsession".to_string(),
+            situation: "High latency on order service".to_string(),
+            task: "Reduce p99 latency under 50ms".to_string(),
+            action: "Implemented Redis cache layer".to_string(),
+            result: "p99 dropped from 250ms to 18ms".to_string(),
+            key_learnings: "Cache invalidation strategies matter".to_string(),
+            created_at: "".to_string(),
+        };
+        create_star_story(&conn, &story).unwrap();
+
+        let stories = list_star_stories(&conn).unwrap();
+        assert_eq!(stories.len(), 1);
+        assert_eq!(stories[0].title, "Scaled Microservices");
+
+        delete_star_story(&conn, "s1").unwrap();
+        assert_eq!(list_star_stories(&conn).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn test_user_profile_crud() {
+        let conn = setup_test_db();
+        let profile = UserProfileData {
+            full_name: "Dheeraj".to_string(),
+            target_role: "Staff Software Engineer".to_string(),
+            bio: "10+ years backend expertise".to_string(),
+            skills: "Rust, Java, System Design, Distributed Systems".to_string(),
+            projects: "CrackIt AI Desktop Assistant".to_string(),
+            resume_text: "Experienced engineer...".to_string(),
+            custom_instructions: "Be concise and technical".to_string(),
+        };
+        save_user_profile(&conn, &profile).unwrap();
+
+        let loaded = get_user_profile(&conn).unwrap();
+        assert_eq!(loaded.full_name, "Dheeraj");
+        assert_eq!(loaded.target_role, "Staff Software Engineer");
+        assert_eq!(loaded.skills, "Rust, Java, System Design, Distributed Systems");
+    }
 }

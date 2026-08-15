@@ -91,9 +91,29 @@ GUIDELINES:\n\
         "content": system_prompt
     }));
 
-    // 4. Fetch previous conversation history
+    // 4. Fetch previous conversation history with sliding window for context budget
     if let Ok(history) = get_messages_for_conversation(conn, conversation_id) {
-        for msg in history {
+        // Estimate system prompt tokens (chars / 4 approximation)
+        let system_tokens = system_prompt.chars().count() / 4;
+        let new_msg_tokens = new_user_message.chars().count() / 4;
+        // Default context budget ~100k tokens, leaving headroom for response
+        let max_context_tokens: usize = 90_000;
+        let available_for_history = max_context_tokens.saturating_sub(system_tokens + new_msg_tokens + 2000);
+
+        // Walk backwards through history, collecting messages until budget exhausted
+        let mut selected: Vec<&crate::database::Message> = Vec::new();
+        let mut used_tokens: usize = 0;
+        for msg in history.iter().rev() {
+            let msg_tokens = msg.content.chars().count() / 4;
+            if used_tokens + msg_tokens > available_for_history && !selected.is_empty() {
+                break;
+            }
+            used_tokens += msg_tokens;
+            selected.push(msg);
+        }
+        selected.reverse();
+
+        for msg in selected {
             messages.push(json!({
                 "role": msg.role.to_lowercase(),
                 "content": msg.content

@@ -40,9 +40,7 @@ export interface ChatResponseDto {
 }
 
 export interface SidecarInfo {
-  springPort: number;
   qdrantPort: number;
-  authToken: string;
   backendReady: boolean;
 }
 
