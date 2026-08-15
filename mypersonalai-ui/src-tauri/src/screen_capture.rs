@@ -2,15 +2,9 @@ use crate::ocr_engine;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use windows::Graphics::Imaging::{BitmapEncoder, BitmapPixelFormat, SoftwareBitmap};
+use windows::Graphics::Imaging::{BitmapAlphaMode, BitmapEncoder, BitmapPixelFormat, SoftwareBitmap};
 use windows::Storage::Streams::{DataReader, DataWriter, InMemoryRandomAccessStream};
-use windows_sys::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
-    ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, SRCCOPY,
-};
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetDesktopWindow, GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN,
-};
+use windows_sys::Win32::Graphics::Gdi::{BITMAPINFO, BITMAPINFOHEADER};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ContextEventPayload {
@@ -197,24 +191,92 @@ pub fn to_base64(data: &[u8]) -> String {
     result
 }
 
-struct ComGuard(bool);
+#[link(name = "ole32")]
+extern "system" {
+    fn RoInitialize(initType: i32) -> i32;
+    fn RoUninitialize();
+}
+
+type HDC = *mut core::ffi::c_void;
+type HBITMAP = *mut core::ffi::c_void;
+type HWND = *mut core::ffi::c_void;
+type HGDIOBJ = *mut core::ffi::c_void;
+
+#[link(name = "user32")]
+extern "system" {
+    fn GetDC(hwnd: HWND) -> HDC;
+    fn ReleaseDC(hwnd: HWND, hdc: HDC) -> i32;
+    fn GetSystemMetrics(nIndex: i32) -> i32;
+}
+
+#[link(name = "gdi32")]
+extern "system" {
+    fn CreateCompatibleDC(hdc: HDC) -> HDC;
+    fn DeleteDC(hdc: HDC) -> i32;
+    fn CreateCompatibleBitmap(hdc: HDC, cx: i32, cy: i32) -> HBITMAP;
+    fn DeleteObject(ho: HGDIOBJ) -> i32;
+    fn SelectObject(hdc: HDC, h: HGDIOBJ) -> HGDIOBJ;
+    fn BitBlt(
+        hdc_dest: HDC,
+        x_dest: i32,
+        y_dest: i32,
+        w: i32,
+        h: i32,
+        hdc_src: HDC,
+        x_src: i32,
+        y_src: i32,
+        rop: u32,
+    ) -> i32;
+    fn GetDIBits(
+        hdc: HDC,
+        hbm: HBITMAP,
+        start: u32,
+        cLines: u32,
+        lpvBits: *mut core::ffi::c_void,
+        lpbmi: *mut BITMAPINFO,
+        usage: u32,
+    ) -> i32;
+}
+
+const RO_INIT_MULTITHREADED: i32 = 1;
+const SRCCOPY: u32 = 0x00CC0020;
+const SM_CXSCREEN: i32 = 0;
+const SM_CYSCREEN: i32 = 1;
+const DIB_RGB_COLORS: u32 = 0;
+const BI_RGB: u32 = 0;
+
+struct ComGuard {
+    winrt_init: bool,
+    com_init: bool,
+}
 
 impl ComGuard {
     fn new() -> Self {
         unsafe {
-            let hr = windows_sys::Win32::System::Com::CoInitializeEx(
+            let hr_ro = RoInitialize(RO_INIT_MULTITHREADED);
+            let winrt_ok = hr_ro == 0 || hr_ro == 1;
+
+            let hr_com = windows_sys::Win32::System::Com::CoInitializeEx(
                 std::ptr::null_mut(),
                 windows_sys::Win32::System::Com::COINIT_MULTITHREADED as u32,
             );
-            ComGuard(hr == 0 || hr == 1)
+            let com_ok = hr_com == 0 || hr_com == 1;
+
+            ComGuard {
+                winrt_init: winrt_ok,
+                com_init: com_ok,
+            }
         }
     }
 }
 
 impl Drop for ComGuard {
     fn drop(&mut self) {
-        if self.0 {
-            unsafe {
+        unsafe {
+            if self.winrt_init {
+                RoUninitialize();
+            }
+            if self.com_init {
                 windows_sys::Win32::System::Com::CoUninitialize();
             }
         }
@@ -237,52 +299,39 @@ pub fn capture_screen_with_image() -> Result<(String, String), String> {
 
 fn capture_screen_internal() -> Result<(String, String), String> {
     unsafe {
-        let hwnd = GetDesktopWindow();
-        let hdc_screen = GetDC(hwnd);
-        if hdc_screen == 0 {
+        let raw_screen_dc = GetDC(std::ptr::null_mut());
+        let hdc_screen = ((raw_screen_dc as usize) & 0xFFFFFFFF) as HDC;
+        if hdc_screen.is_null() {
             return Err("Failed to get desktop DC".into());
         }
 
-        // Get primary screen dimensions and clamp to max 2560x1440 for WinRT OCR limit safety
-        let mut width = GetSystemMetrics(SM_CXSCREEN);
-        let mut height = GetSystemMetrics(SM_CYSCREEN);
+        let width = GetSystemMetrics(SM_CXSCREEN);
+        let height = GetSystemMetrics(SM_CYSCREEN);
         if width <= 0 || height <= 0 {
-            width = 1920;
-            height = 1080;
+            ReleaseDC(std::ptr::null_mut(), hdc_screen);
+            return Err("Failed to determine screen metrics".into());
         }
 
-        // Clamp width & height to stay safely within WinRT OcrEngine max dimension (2600 px)
-        if width > 2560 {
-            width = 2560;
-        }
-        if height > 1440 {
-            height = 1440;
-        }
-
-        let mem_dc = CreateCompatibleDC(hdc_screen);
-        if mem_dc == 0 {
-            ReleaseDC(hwnd, hdc_screen);
+        let raw_mem_dc = CreateCompatibleDC(hdc_screen);
+        let mem_dc = ((raw_mem_dc as usize) & 0xFFFFFFFF) as HDC;
+        if mem_dc.is_null() {
+            ReleaseDC(std::ptr::null_mut(), hdc_screen);
             return Err("Failed to create compatible DC".into());
         }
 
-        let mem_bitmap = CreateCompatibleBitmap(hdc_screen, width, height);
-        if mem_bitmap == 0 {
+        let raw_mem_bitmap = CreateCompatibleBitmap(hdc_screen, width, height);
+        let mem_bitmap = ((raw_mem_bitmap as usize) & 0xFFFFFFFF) as HBITMAP;
+        if mem_bitmap.is_null() {
             DeleteDC(mem_dc);
-            ReleaseDC(hwnd, hdc_screen);
+            ReleaseDC(std::ptr::null_mut(), hdc_screen);
             return Err("Failed to create compatible bitmap".into());
         }
 
-        let old_bitmap = SelectObject(mem_dc, mem_bitmap as _);
-        let blt_result = BitBlt(mem_dc, 0, 0, width, height, hdc_screen, 0, 0, SRCCOPY);
-        if blt_result == 0 {
-            SelectObject(mem_dc, old_bitmap);
-            DeleteObject(mem_bitmap as _);
-            DeleteDC(mem_dc);
-            ReleaseDC(hwnd, hdc_screen);
-            return Err("BitBlt screen capture failed".into());
-        }
+        let raw_old_bitmap = SelectObject(mem_dc, mem_bitmap);
+        let old_bitmap = ((raw_old_bitmap as usize) & 0xFFFFFFFF) as HGDIOBJ;
 
-        // Extract pixel data via GetDIBits
+        let blt_result = BitBlt(mem_dc, 0, 0, width, height, hdc_screen, 0, 0, SRCCOPY);
+
         let pixel_count = (width as usize) * (height as usize) * 4;
         let mut pixels = vec![0u8; pixel_count];
 
@@ -306,9 +355,13 @@ fn capture_screen_internal() -> Result<(String, String), String> {
 
         // Always clean up GDI resources
         SelectObject(mem_dc, old_bitmap);
-        DeleteObject(mem_bitmap as _);
+        DeleteObject(mem_bitmap);
         DeleteDC(mem_dc);
-        ReleaseDC(hwnd, hdc_screen);
+        ReleaseDC(std::ptr::null_mut(), hdc_screen);
+
+        if blt_result == 0 {
+            return Err("BitBlt screen capture failed".into());
+        }
 
         if scan_lines == 0 {
             return Err("GetDIBits failed to extract pixel data".into());
@@ -326,11 +379,12 @@ fn capture_screen_internal() -> Result<(String, String), String> {
             .DetachBuffer()
             .map_err(|e| format!("Failed to detach buffer: {}", e))?;
 
-        let bitmap = SoftwareBitmap::CreateCopyFromBuffer(
+        let bitmap = SoftwareBitmap::CreateCopyWithAlphaFromBuffer(
             &buffer,
             BitmapPixelFormat::Bgra8,
             width,
             height,
+            BitmapAlphaMode::Premultiplied,
         )
         .map_err(|e| format!("Failed to create SoftwareBitmap: {}", e))?;
 
