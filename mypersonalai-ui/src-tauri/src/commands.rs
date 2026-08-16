@@ -604,7 +604,7 @@ pub async fn capture_screen_vision_snapshot(
 pub fn list_star_stories(
     state: tauri::State<'_, AppState>,
 ) -> Result<Vec<crate::database::StarStory>, String> {
-    let conn = state.db_conn.lock().unwrap();
+    let conn = state.db_conn.lock().unwrap_or_else(|p| p.into_inner());
     crate::database::list_star_stories(&conn).map_err(|e| e.to_string())
 }
 
@@ -613,7 +613,7 @@ pub fn create_star_story(
     state: tauri::State<'_, AppState>,
     story: crate::database::StarStory,
 ) -> Result<bool, String> {
-    let conn = state.db_conn.lock().unwrap();
+    let conn = state.db_conn.lock().unwrap_or_else(|p| p.into_inner());
     crate::database::create_star_story(&conn, &story).map_err(|e| e.to_string())?;
     Ok(true)
 }
@@ -623,7 +623,7 @@ pub fn delete_star_story(
     state: tauri::State<'_, AppState>,
     id: String,
 ) -> Result<bool, String> {
-    let conn = state.db_conn.lock().unwrap();
+    let conn = state.db_conn.lock().unwrap_or_else(|p| p.into_inner());
     crate::database::delete_star_story(&conn, &id).map_err(|e| e.to_string())?;
     Ok(true)
 }
@@ -632,7 +632,7 @@ pub fn delete_star_story(
 pub fn list_mock_interview_sessions(
     state: tauri::State<'_, AppState>,
 ) -> Result<Vec<crate::database::MockInterviewSession>, String> {
-    let conn = state.db_conn.lock().unwrap();
+    let conn = state.db_conn.lock().unwrap_or_else(|p| p.into_inner());
     crate::database::list_mock_interview_sessions(&conn).map_err(|e| e.to_string())
 }
 
@@ -641,7 +641,7 @@ pub fn save_mock_interview_session(
     state: tauri::State<'_, AppState>,
     session: crate::database::MockInterviewSession,
 ) -> Result<bool, String> {
-    let conn = state.db_conn.lock().unwrap();
+    let conn = state.db_conn.lock().unwrap_or_else(|p| p.into_inner());
     crate::database::save_mock_interview_session(&conn, &session).map_err(|e| e.to_string())?;
     Ok(true)
 }
@@ -651,7 +651,7 @@ pub fn delete_mock_interview_session(
     state: tauri::State<'_, AppState>,
     id: String,
 ) -> Result<bool, String> {
-    let conn = state.db_conn.lock().unwrap();
+    let conn = state.db_conn.lock().unwrap_or_else(|p| p.into_inner());
     crate::database::delete_mock_interview_session(&conn, &id).map_err(|e| e.to_string())?;
     Ok(true)
 }

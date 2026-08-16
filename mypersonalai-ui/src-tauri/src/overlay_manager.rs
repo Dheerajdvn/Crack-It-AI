@@ -1,10 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Manager, WebviewWindow};
-use windows_sys::Win32::Foundation::GetLastError;
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
-};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OverlayStatus {
@@ -16,7 +12,7 @@ pub struct OverlayStatus {
 }
 
 /// Applies Windows native screen-capture exclusion (WDA_EXCLUDEFROMCAPTURE = 0x11)
-/// to the specified window HWND. If exclude is false, resets to WDA_NONE (0x00).
+/// to make the HUD window completely invisible to screen shares, screenshots, and OBS.
 pub fn apply_capture_exclusion(window: &WebviewWindow, exclude: bool) -> Result<bool, String> {
     let raw_hwnd = window
         .hwnd()
@@ -24,13 +20,13 @@ pub fn apply_capture_exclusion(window: &WebviewWindow, exclude: bool) -> Result<
 
     let hwnd = raw_hwnd.0 as windows_sys::Win32::Foundation::HWND;
     let affinity = if exclude {
-        WDA_EXCLUDEFROMCAPTURE
+        windows_sys::Win32::UI::WindowsAndMessaging::WDA_EXCLUDEFROMCAPTURE
     } else {
-        WDA_NONE
+        windows_sys::Win32::UI::WindowsAndMessaging::WDA_NONE
     };
 
     unsafe {
-        let res = SetWindowDisplayAffinity(hwnd, affinity);
+        let res = windows_sys::Win32::UI::WindowsAndMessaging::SetWindowDisplayAffinity(hwnd, affinity);
         if res != 0 {
             println!(
                 "[Overlay] SetWindowDisplayAffinity succeeded for HWND {:?} (Affinity: {:#X})",
@@ -38,13 +34,23 @@ pub fn apply_capture_exclusion(window: &WebviewWindow, exclude: bool) -> Result<
             );
             Ok(true)
         } else {
-            let err_code = GetLastError();
-            let err_msg = format!(
-                "SetWindowDisplayAffinity failed for HWND {:?} (Affinity: {:#X}, Windows Error Code: {})",
+            let err_code = windows_sys::Win32::Foundation::GetLastError();
+            eprintln!(
+                "[Overlay] SetWindowDisplayAffinity failed for HWND {:?} (Affinity: {:#X}, Windows Error Code: {})",
                 hwnd, affinity, err_code
             );
-            eprintln!("[Overlay] ERROR: {}", err_msg);
-            Err(err_msg)
+            // Fallback to WDA_MONITOR (0x01) on older Windows builds
+            if exclude {
+                let fallback = windows_sys::Win32::UI::WindowsAndMessaging::SetWindowDisplayAffinity(
+                    hwnd,
+                    windows_sys::Win32::UI::WindowsAndMessaging::WDA_MONITOR,
+                );
+                if fallback != 0 {
+                    println!("[Overlay] Fallback to WDA_MONITOR succeeded");
+                    return Ok(true);
+                }
+            }
+            Err(format!("SetWindowDisplayAffinity failed with error code: {}", err_code))
         }
     }
 }
@@ -83,37 +89,47 @@ impl OverlayManager {
     }
 
     pub fn set_capture_exclusion(&self, app: &AppHandle, enabled: bool) -> Result<bool, String> {
-        let mut guard = self.capture_exclusion_enabled.lock().unwrap();
-        *guard = enabled;
-        if let Some(window) = app.get_webview_window("overlay") {
-            apply_capture_exclusion(&window, enabled)
-        } else {
-            Ok(false)
+        {
+            let mut guard = self.capture_exclusion_enabled.lock().unwrap();
+            *guard = enabled;
         }
+
+        if let Some(window) = app.get_webview_window("overlay") {
+            let _ = apply_capture_exclusion(&window, enabled);
+        }
+
+        let _ = app.emit("overlay-status-changed", self.get_status());
+        Ok(enabled)
     }
 
     pub fn show_overlay(&self, app: &AppHandle) -> Result<bool, String> {
-        let mut guard = self.visible.lock().unwrap();
-        *guard = true;
+        {
+            let mut guard = self.visible.lock().unwrap();
+            *guard = true;
+        }
 
+        let exclude = *self.capture_exclusion_enabled.lock().unwrap();
         if let Some(window) = app.get_webview_window("overlay") {
             let _ = window.show();
             let _ = window.set_focus();
-            let exclude = *self.capture_exclusion_enabled.lock().unwrap();
-            if let Err(e) = apply_capture_exclusion(&window, exclude) {
-                eprintln!("[Overlay] Warning applying capture exclusion on show: {}", e);
-            }
+            let _ = apply_capture_exclusion(&window, exclude);
         }
+
+        let _ = app.emit("overlay-status-changed", self.get_status());
         Ok(true)
     }
 
     pub fn hide_overlay(&self, app: &AppHandle) -> Result<bool, String> {
-        let mut guard = self.visible.lock().unwrap();
-        *guard = false;
+        {
+            let mut guard = self.visible.lock().unwrap();
+            *guard = false;
+        }
 
         if let Some(window) = app.get_webview_window("overlay") {
             let _ = window.hide();
         }
+
+        let _ = app.emit("overlay-status-changed", self.get_status());
         Ok(false)
     }
 

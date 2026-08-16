@@ -140,7 +140,11 @@ impl SttEngineWrapper {
         };
 
         // Post to API
-        let client = reqwest::blocking::Client::new();
+        let client = reqwest::blocking::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .timeout(std::time::Duration::from_secs(30))
+            .build()
+            .unwrap_or_else(|_| reqwest::blocking::Client::new());
         let part = multipart::Part::bytes(wav_buffer)
             .file_name("audio.wav")
             .mime_str("audio/wav")
@@ -153,9 +157,12 @@ impl SttEngineWrapper {
 
         if let Some(ctx) = prompt_context {
             if !ctx.trim().is_empty() {
-                // Pass last ~200 chars to Whisper prompt for continuation context
-                let prompt_str = if ctx.len() > 200 {
-                    &ctx[ctx.len() - 200..]
+                // Pass last ~200 chars to Whisper prompt safely using char boundaries
+                let prompt_str = if ctx.chars().count() > 200 {
+                    match ctx.char_indices().rev().nth(199) {
+                        Some((idx, _)) => &ctx[idx..],
+                        None => ctx,
+                    }
                 } else {
                     ctx
                 };
@@ -204,6 +211,7 @@ impl SttEngineWrapper {
         }
         
         println!("[STT] Transcription completed (length: {} chars)", trimmed.len());
+        #[cfg(debug_assertions)]
         if !trimmed.is_empty() {
             println!("[STT] transcript: '{}'", trimmed);
         }
@@ -226,4 +234,28 @@ pub fn compute_transcript_similarity(s1: &str, s2: &str) -> f64 {
 
 pub fn is_duplicate_transcript(previous: &str, current: &str, change_threshold: f64) -> bool {
     crate::text_utils::is_duplicate_transcript(previous, current, change_threshold)
+}
+
+#[cfg(test)]
+mod tests {
+
+    #[test]
+    fn test_utf8_prompt_context_slicing() {
+        // Multi-byte unicode string (curly quotes, emojis, non-ASCII accents)
+        let ctx = "Candidate explained Java finalize() with smart quotes “test” and accents café 😊 ".repeat(5);
+        assert!(ctx.chars().count() > 200);
+
+        // Verify slicing at char index boundary does not panic
+        let prompt_str = if ctx.chars().count() > 200 {
+            match ctx.char_indices().rev().nth(199) {
+                Some((idx, _)) => &ctx[idx..],
+                None => &ctx,
+            }
+        } else {
+            &ctx
+        };
+
+        assert!(prompt_str.len() <= ctx.len());
+        assert!(!prompt_str.is_empty());
+    }
 }

@@ -6,6 +6,8 @@ import {
   CheckCircle2,
   Clock3,
   Copy,
+  Eye,
+  EyeOff,
   Headphones,
   Loader2,
   MessageSquarePlus,
@@ -16,6 +18,7 @@ import {
   Settings2,
   Sparkles,
   Trash2,
+  Zap,
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -51,6 +54,7 @@ export default function App() {
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [mainView, setMainView] = useState<'chat' | 'mock_studio'>('chat');
 
+  const [hudActive, setHudActive] = useState(false);
   const [screenActive, setScreenActive] = useState(false);
   const [micActive, setMicActive] = useState(false);
   const [loopbackActive, setLoopbackActive] = useState(false);
@@ -66,6 +70,38 @@ export default function App() {
   const [latestTranscript, setLatestTranscript] = useState<string>('');
   const [latestLoopbackTranscript, setLatestLoopbackTranscript] = useState<string>('');
   const [latestOcrText, setLatestOcrText] = useState<string>('');
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    void (async () => {
+      if (!isTauriAvailable()) return;
+      const { listen } = await import('@tauri-apps/api/event');
+      unlisten = await listen<{ visible: boolean }>('overlay-status-changed', (event) => {
+        setHudActive(Boolean(event.payload?.visible));
+      });
+      try {
+        const { invoke } = await import('@tauri-apps/api/core');
+        const status = (await invoke('get_overlay_status')) as { visible: boolean };
+        setHudActive(Boolean(status?.visible));
+      } catch {
+        // ignore
+      }
+    })();
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, []);
+
+  const toggleHud = async () => {
+    if (!isTauriAvailable()) return;
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const res = (await invoke('toggle_overlay')) as boolean;
+      setHudActive(res);
+    } catch (e) {
+      console.error('Failed to toggle HUD:', e);
+    }
+  };
 
   useEffect(() => {
     if (!screenActive) return;
@@ -356,13 +392,52 @@ export default function App() {
             </button>
           </div>
 
+          {/* Stealth HUD Toggle Button */}
+          <button
+            onClick={() => void toggleHud()}
+            title={hudActive ? 'HUD Active (Alt+I). Click to hide overlay.' : 'Start HUD (Alt+I). Click to launch stealth overlay.'}
+            className={`group flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-all shadow-sm cursor-pointer ${
+              hudActive
+                ? 'border border-emerald-500/50 bg-gradient-to-r from-emerald-950/60 to-emerald-900/40 text-emerald-200 shadow-emerald-950/50 hover:border-rose-500/50 hover:bg-rose-950/40 hover:text-rose-200'
+                : 'border border-purple-500/35 bg-gradient-to-r from-purple-900/30 to-indigo-900/30 text-purple-200 hover:border-purple-400/60 hover:bg-purple-900/50 hover:text-white shadow-purple-950/30 hover:shadow-purple-500/10'
+            }`}
+          >
+            {hudActive ? (
+              <>
+                <span className="relative flex h-2 w-2">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500 group-hover:bg-rose-500"></span>
+                </span>
+                <span className="group-hover:hidden flex items-center gap-1.5">
+                  <Eye size={13} className="text-emerald-400" />
+                  <span>HUD Active</span>
+                </span>
+                <span className="hidden group-hover:flex items-center gap-1.5">
+                  <EyeOff size={13} className="text-rose-400" />
+                  <span>Hide HUD</span>
+                </span>
+                <span className="rounded bg-emerald-500/20 group-hover:bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-mono text-emerald-300 group-hover:text-rose-300 transition-colors">
+                  Alt+I
+                </span>
+              </>
+            ) : (
+              <>
+                <Zap size={13} className="text-purple-400 group-hover:text-purple-300 transition-transform group-hover:scale-110" />
+                <span>Start HUD</span>
+                <span className="rounded bg-purple-500/20 px-1.5 py-0.5 text-[10px] font-mono text-purple-300">
+                  Alt+I
+                </span>
+              </>
+            )}
+          </button>
+
           <span className="hidden items-center gap-1.5 text-emerald-400 font-medium sm:flex bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 rounded-full text-[11px]">
             <CheckCircle2 size={13} />
             {ready ? 'Native Engine Active' : 'Initializing…'}
           </span>
           <button
             onClick={() => setShowProfileModal(true)}
-            className="flex items-center gap-1.5 rounded-lg border border-[#333742] bg-[#20232a] hover:bg-[#282c35] px-3 py-1.5 text-slate-200 text-xs font-medium transition-colors shadow-sm"
+            className="flex items-center gap-1.5 rounded-lg border border-[#333742] bg-[#20232a] hover:bg-[#282c35] px-3 py-1.5 text-slate-200 text-xs font-medium transition-colors shadow-sm cursor-pointer"
           >
             <Settings2 size={14} className="text-blue-400" />
             <span>Settings & AI Keys</span>
@@ -433,8 +508,9 @@ export default function App() {
             ))}
           </div>
 
-          {/* Context Capture (Speaker Loopback, Microphone & Screen OCR) */}
+          {/* Context Capture (Stealth HUD, Speaker Loopback, Microphone & Screen OCR) */}
           <CapturePanel
+            hudActive={hudActive}
             screenActive={screenActive}
             micActive={micActive}
             loopbackActive={loopbackActive}
@@ -447,6 +523,7 @@ export default function App() {
             latestTranscript={latestTranscript}
             latestLoopbackTranscript={latestLoopbackTranscript}
             latestOcrText={latestOcrText}
+            onToggleHud={() => void toggleHud()}
             onToggleScreen={() => void toggleScreenCapture()}
             onToggleMic={() => void toggleMicCapture()}
             onToggleLoopback={() => void toggleLoopbackCapture()}
@@ -682,6 +759,7 @@ function MessageBubble({ message }: { message: MessageDto }) {
 }
 
 function CapturePanel({
+  hudActive,
   screenActive,
   micActive,
   loopbackActive,
@@ -694,10 +772,12 @@ function CapturePanel({
   latestTranscript,
   latestLoopbackTranscript,
   latestOcrText,
+  onToggleHud,
   onToggleScreen,
   onToggleMic,
   onToggleLoopback,
 }: {
+  hudActive: boolean;
   screenActive: boolean;
   micActive: boolean;
   loopbackActive: boolean;
@@ -710,13 +790,50 @@ function CapturePanel({
   latestTranscript: string;
   latestLoopbackTranscript: string;
   latestOcrText: string;
+  onToggleHud: () => void;
   onToggleScreen: () => void;
   onToggleMic: () => void;
   onToggleLoopback: () => void;
 }) {
   return (
     <div className="border-t border-[#22242a] bg-[#141518] p-3 space-y-2">
-      <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Interview Capture</div>
+      <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Interview Capture & HUD</div>
+
+      {/* Stealth HUD Overlay Card */}
+      <div className={`rounded-xl border p-2.5 text-xs transition-all ${
+        hudActive
+          ? 'border-emerald-500/40 bg-emerald-950/20 shadow-sm'
+          : 'border-[#22242a] bg-[#181a1f]'
+      }`}>
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-1.5 font-medium text-slate-200">
+            <Eye size={14} className={hudActive ? 'text-emerald-400 animate-pulse' : 'text-purple-400'} />
+            <div className="flex flex-col">
+              <span className="leading-tight">Stealth HUD</span>
+              <span className="text-[9px] text-slate-500 font-mono">Alt+I</span>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <span
+              className={`rounded-full px-1.5 py-0.2 text-[9px] font-mono font-medium ${
+                hudActive ? 'bg-emerald-500/20 text-emerald-400' : 'bg-slate-800 text-slate-500'
+              }`}
+            >
+              {hudActive ? 'ACTIVE' : 'OFF'}
+            </span>
+            <button
+              onClick={onToggleHud}
+              className={`rounded px-2.5 py-0.5 text-[10px] font-semibold transition-all cursor-pointer shadow-sm ${
+                hudActive
+                  ? 'bg-rose-500/20 text-rose-300 hover:bg-rose-500/30 border border-rose-500/30'
+                  : 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white hover:from-purple-500 hover:to-indigo-500 shadow-purple-600/20'
+              }`}
+            >
+              {hudActive ? 'Hide' : 'Start'}
+            </button>
+          </div>
+        </div>
+      </div>
 
       {/* Speaker Loopback (Interviewer Audio) */}
       <div className="rounded-xl border border-[#22242a] bg-[#181a1f] p-2.5 text-xs">

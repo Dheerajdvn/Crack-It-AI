@@ -160,6 +160,30 @@ export function OverlayView({ provider: initialProvider, onClose }: OverlayViewP
     inputRef.current?.focus();
   }, []);
 
+  // Sync stealth mode state with backend on mount
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    void (async () => {
+      try {
+        const { listen } = await import('@tauri-apps/api/event');
+        unlisten = await listen<{ capture_exclusion_active: boolean }>('overlay-status-changed', (event) => {
+          if (event.payload) {
+            setStealthMode(Boolean(event.payload.capture_exclusion_active));
+          }
+        });
+        const status = await invoke<{ capture_exclusion_active: boolean }>('get_overlay_status');
+        if (status) {
+          setStealthMode(Boolean(status.capture_exclusion_active));
+        }
+      } catch (err) {
+        console.error('[OverlayView] Error syncing overlay status:', err);
+      }
+    })();
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, []);
+
   // Listen for Tauri live streaming chunks (Isolated to HUD)
   useEffect(() => {
     let unlistenChunk: (() => void) | undefined;
@@ -257,7 +281,7 @@ export function OverlayView({ provider: initialProvider, onClose }: OverlayViewP
     if (streaming) return;
 
     const query = customQuery !== undefined ? customQuery : (promptText || interviewerText);
-    
+
     // Clear prompt input box but keep transcribed question visible in HUD!
     setPromptText('');
 
@@ -363,11 +387,10 @@ export function OverlayView({ provider: initialProvider, onClose }: OverlayViewP
           <button
             onClick={toggleStealthMode}
             title={stealthMode ? 'Stealth ON (Invisible to screen shares). Click to toggle.' : 'Stealth OFF (Visible). Click to toggle.'}
-            className={`flex items-center gap-1 rounded-full px-2 py-0.5 border text-[9px] font-medium transition-all ${
-              stealthMode
+            className={`flex items-center gap-1 rounded-full px-2 py-0.5 border text-[9px] font-medium transition-all ${stealthMode
                 ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400'
                 : 'bg-amber-500/15 border-amber-500/30 text-amber-400'
-            }`}
+              }`}
           >
             {stealthMode ? <ShieldCheck size={10} /> : <Eye size={10} />}
             <span>{stealthMode ? 'Stealth' : 'Visible'}</span>
@@ -377,11 +400,10 @@ export function OverlayView({ provider: initialProvider, onClose }: OverlayViewP
           <button
             onClick={toggleLoopback}
             title={loopbackActive ? 'Interviewer Speaker Loopback Active. Click to Mute.' : 'Interviewer Loopback Muted. Click to Start.'}
-            className={`flex items-center gap-1 rounded-full px-2 py-0.5 border text-[9px] font-medium transition-all ${
-              loopbackActive
+            className={`flex items-center gap-1 rounded-full px-2 py-0.5 border text-[9px] font-medium transition-all ${loopbackActive
                 ? 'bg-purple-500/25 border-purple-500/40 text-purple-300'
                 : 'bg-white/5 border-white/10 text-slate-400 hover:bg-white/10'
-            }`}
+              }`}
           >
             {loopbackActive ? <Headphones size={9} className="animate-pulse text-purple-400" /> : <VolumeX size={9} />}
             <span>{loopbackActive ? 'Interviewer ON' : 'Speaker OFF'}</span>
@@ -391,11 +413,10 @@ export function OverlayView({ provider: initialProvider, onClose }: OverlayViewP
           <button
             onClick={toggleMic}
             title={micActive ? 'Your Mic Listening. Click to Mute.' : 'Mic Muted. Click to Start.'}
-            className={`flex items-center gap-1 rounded-full px-2 py-0.5 border text-[9px] font-medium transition-all ${
-              micActive
+            className={`flex items-center gap-1 rounded-full px-2 py-0.5 border text-[9px] font-medium transition-all ${micActive
                 ? 'bg-emerald-500/20 border-emerald-500/35 text-emerald-300'
                 : 'bg-white/5 border-white/10 text-slate-400 hover:bg-white/10'
-            }`}
+              }`}
           >
             {micActive ? <Mic size={9} className="animate-pulse text-emerald-400" /> : <MicOff size={9} />}
             <span>{micActive ? 'Mic ON' : 'Muted'}</span>
@@ -405,11 +426,10 @@ export function OverlayView({ provider: initialProvider, onClose }: OverlayViewP
           <button
             onClick={toggleScreen}
             title={screenActive ? 'Screen OCR Active. Click to Stop.' : 'Screen OCR Idle. Click to Start.'}
-            className={`flex items-center gap-1 rounded-full px-2 py-0.5 border text-[9px] font-medium transition-all ${
-              screenActive
+            className={`flex items-center gap-1 rounded-full px-2 py-0.5 border text-[9px] font-medium transition-all ${screenActive
                 ? 'bg-sky-500/20 border-sky-500/35 text-sky-300'
                 : 'bg-white/5 border-white/10 text-slate-400 hover:bg-white/10'
-            }`}
+              }`}
           >
             {screenActive ? <Monitor size={9} className="text-sky-400" /> : <MonitorOff size={9} />}
             <span>{screenActive ? 'OCR' : 'OCR Off'}</span>
@@ -419,11 +439,10 @@ export function OverlayView({ provider: initialProvider, onClose }: OverlayViewP
           <button
             onClick={toggleAutoAssist}
             title={autoAssist ? 'Auto-Assist ON (Auto-triggers answer when interviewer finishes speaking). Click to toggle.' : 'Auto-Assist OFF. Click to enable.'}
-            className={`flex items-center gap-1 rounded-full px-2 py-0.5 border text-[9px] font-medium transition-all ${
-              autoAssist
+            className={`flex items-center gap-1 rounded-full px-2 py-0.5 border text-[9px] font-medium transition-all ${autoAssist
                 ? 'bg-amber-500/20 border-amber-500/40 text-amber-300'
                 : 'bg-white/5 border-white/10 text-slate-400 hover:bg-white/10'
-            }`}
+              }`}
           >
             <Zap size={9} className={autoAssist ? 'text-amber-400' : 'text-slate-500'} />
             <span>{autoAssist ? 'Auto ON' : 'Auto OFF'}</span>
@@ -432,11 +451,10 @@ export function OverlayView({ provider: initialProvider, onClose }: OverlayViewP
           <button
             onClick={cycleOpacity}
             title={`HUD Background: ${currentOpacity.label}. Click to cycle transparency.`}
-            className={`flex items-center gap-1 rounded-full px-2 py-0.5 border text-[9px] font-medium transition-all ${
-              opacityMode === 0
+            className={`flex items-center gap-1 rounded-full px-2 py-0.5 border text-[9px] font-medium transition-all ${opacityMode === 0
                 ? 'border-[#3a3f4d] bg-[#1c1f26] text-slate-200'
                 : 'border-blue-500/30 bg-blue-500/15 text-blue-300'
-            }`}
+              }`}
           >
             <Layers size={9} className={opacityMode === 0 ? 'text-slate-400' : 'text-blue-400'} />
             <span>{currentOpacity.shortLabel}</span>
@@ -463,15 +481,23 @@ export function OverlayView({ provider: initialProvider, onClose }: OverlayViewP
             <option value="ANTHROPIC">Claude</option>
           </select>
 
-          {onClose && (
-            <button
-              onClick={onClose}
-              title="Close HUD (Alt+Shift+I)"
-              className="rounded p-0.5 text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
-            >
-              <X size={11} />
-            </button>
-          )}
+          <button
+            onClick={async () => {
+              if (onClose) {
+                onClose();
+              } else {
+                try {
+                  await invoke('hide_overlay');
+                } catch (e) {
+                  console.error('Failed to hide overlay:', e);
+                }
+              }
+            }}
+            title="Close HUD (Alt+I)"
+            className="rounded p-0.5 text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+          >
+            <X size={11} />
+          </button>
         </div>
       </header>
 

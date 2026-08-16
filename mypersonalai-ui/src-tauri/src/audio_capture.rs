@@ -267,7 +267,16 @@ impl AudioCaptureManager {
         let stt_engine = self.stt_engine.clone();
         let worker_flag = self.transcription_worker_active.clone();
 
+        struct WorkerGuard(Arc<std::sync::atomic::AtomicBool>);
+        impl Drop for WorkerGuard {
+            fn drop(&mut self) {
+                self.0.store(false, std::sync::atomic::Ordering::SeqCst);
+                println!("[Audio] Dual-stream background STT worker stopped (guard dropped)");
+            }
+        }
+
         std::thread::spawn(move || {
+            let _guard = WorkerGuard(worker_flag.clone());
             println!("[Audio] Dual-stream background STT worker spawned");
             let mut loopback_silence_ticks = 0;
             let mut mic_silence_ticks = 0;
@@ -329,6 +338,7 @@ impl AudioCaptureManager {
                                 Ok(text) => {
                                     let trimmed = text.trim();
                                     if !trimmed.is_empty() {
+                                        #[cfg(debug_assertions)]
                                         println!("[Audio] Interviewer (Loopback): \"{}\"", trimmed);
                                         {
                                             let mut ll_guard = last_loopback_transcript.lock().unwrap();
@@ -398,6 +408,7 @@ impl AudioCaptureManager {
                                 Ok(text) => {
                                     let trimmed = text.trim();
                                     if !trimmed.is_empty() {
+                                        #[cfg(debug_assertions)]
                                         println!("[Audio] Candidate (Mic): \"{}\"", trimmed);
                                         {
                                             let mut lm_guard = last_mic_transcript.lock().unwrap();
@@ -443,8 +454,6 @@ impl AudioCaptureManager {
                     }
                 }
             }
-            println!("[Audio] Dual-stream background STT worker stopped");
-            worker_flag.store(false, std::sync::atomic::Ordering::SeqCst);
         });
     }
 

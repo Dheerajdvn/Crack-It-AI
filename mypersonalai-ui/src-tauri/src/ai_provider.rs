@@ -14,7 +14,11 @@ pub struct FetchedModel {
 }
 
 pub async fn fetch_models_for_provider(provider: &str, api_key: &str) -> Result<Vec<FetchedModel>, String> {
-    let client = Client::new();
+    let client = Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .unwrap_or_else(|_| Client::new());
     let norm = provider.trim().to_uppercase();
 
     match norm.as_str() {
@@ -208,7 +212,10 @@ pub async fn stream_openai_response(
     messages: Vec<Value>,
     event_name: &str,
 ) -> Result<String, String> {
-    let client = Client::new();
+    let client = Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .build()
+        .unwrap_or_else(|_| Client::new());
     let valid_model = normalize_openai_model(model);
 
     // Map messages with multimodal vision support
@@ -310,7 +317,10 @@ pub async fn stream_groq_response(
     messages: Vec<Value>,
     event_name: &str,
 ) -> Result<String, String> {
-    let client = Client::new();
+    let client = Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .build()
+        .unwrap_or_else(|_| Client::new());
     let valid_model = normalize_groq_model(model);
 
     // Strip image_base64 fields — Groq doesn't support multimodal vision
@@ -391,7 +401,10 @@ pub async fn stream_gemini_response(
     messages: Vec<Value>,
     event_name: &str,
 ) -> Result<String, String> {
-    let client = Client::new();
+    let client = Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .build()
+        .unwrap_or_else(|_| Client::new());
     let valid_model = normalize_gemini_model(model);
 
     let mut contents = Vec::new();
@@ -514,7 +527,10 @@ pub async fn stream_anthropic_response(
     messages: Vec<Value>,
     event_name: &str,
 ) -> Result<String, String> {
-    let client = Client::new();
+    let client = Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .build()
+        .unwrap_or_else(|_| Client::new());
 
     let mut anthropic_messages = Vec::new();
     let mut system_prompt = String::new();

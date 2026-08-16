@@ -260,13 +260,13 @@ async fn fetch_provider_models(provider: String, api_key: Option<String>) -> Res
 
 #[tauri::command]
 fn get_conversations(state: tauri::State<'_, AppState>) -> Result<Vec<Conversation>, String> {
-    let conn = state.db_conn.lock().unwrap();
+    let conn = state.db_conn.lock().unwrap_or_else(|p| p.into_inner());
     crate::database::list_conversations(&conn).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn get_conversation(state: tauri::State<'_, AppState>, id: String) -> Result<Conversation, String> {
-    let conn = state.db_conn.lock().unwrap();
+    let conn = state.db_conn.lock().unwrap_or_else(|p| p.into_inner());
     crate::database::get_conversation(&conn, &id).map_err(|e| e.to_string())
 }
 
@@ -275,7 +275,7 @@ fn create_conversation(
     state: tauri::State<'_, AppState>,
     input: CreateConversationInput,
 ) -> Result<Conversation, String> {
-    let conn = state.db_conn.lock().unwrap();
+    let conn = state.db_conn.lock().unwrap_or_else(|p| p.into_inner());
     let id = uuid::Uuid::new_v4().to_string();
     let conv = Conversation {
         id: id.clone(),
@@ -303,7 +303,7 @@ async fn send_message(
     model: Option<String>,
 ) -> Result<ChatResponseDto, String> {
     let (messages_prompt, conv, user_msg) = {
-        let conn = state.db_conn.lock().unwrap();
+        let conn = state.db_conn.lock().unwrap_or_else(|p| p.into_inner());
 
         // Save User message
         let user_msg_id = uuid::Uuid::new_v4().to_string();
@@ -388,7 +388,7 @@ async fn send_message(
     };
 
     let (saved_user_msg, assistant_msg) = {
-        let conn = state.db_conn.lock().unwrap();
+        let conn = state.db_conn.lock().unwrap_or_else(|p| p.into_inner());
         let assistant_msg_id = uuid::Uuid::new_v4().to_string();
         let assistant_msg = Message {
             id: assistant_msg_id.clone(),
@@ -523,7 +523,7 @@ Serializable is a marker interface in Java used to convert an object into a byte
 
     // Ground with User Profile & STAR Stories
     {
-        let conn = state.db_conn.lock().unwrap();
+        let conn = state.db_conn.lock().unwrap_or_else(|p| p.into_inner());
         if let Ok(profile) = crate::database::get_user_profile(&conn) {
             let mut p_block = String::new();
             if !profile.full_name.is_empty() { p_block.push_str(&format!("- Name: {}\n", profile.full_name)); }
@@ -558,8 +558,11 @@ Serializable is a marker interface in Java used to convert an object into a byte
             if !docs.is_empty() {
                 let mut doc_block = String::new();
                 for d in docs.iter().take(4) {
-                    let preview = if d.content.len() > 1000 {
-                        &d.content[..1000]
+                    let preview = if d.content.chars().count() > 1000 {
+                        match d.content.char_indices().nth(1000) {
+                            Some((idx, _)) => &d.content[..idx],
+                            None => &d.content,
+                        }
                     } else {
                         &d.content
                     };
@@ -647,37 +650,37 @@ Serializable is a marker interface in Java used to convert an object into a byte
 
 #[tauri::command]
 fn delete_conversation(state: tauri::State<'_, AppState>, id: String) -> Result<(), String> {
-    let conn = state.db_conn.lock().unwrap();
+    let conn = state.db_conn.lock().unwrap_or_else(|p| p.into_inner());
     crate::database::delete_conversation(&conn, &id).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn get_user_profile(state: tauri::State<'_, AppState>) -> Result<crate::database::UserProfileData, String> {
-    let conn = state.db_conn.lock().unwrap();
+    let conn = state.db_conn.lock().unwrap_or_else(|p| p.into_inner());
     crate::database::get_user_profile(&conn).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn save_user_profile(state: tauri::State<'_, AppState>, profile: crate::database::UserProfileData) -> Result<(), String> {
-    let conn = state.db_conn.lock().unwrap();
+    let conn = state.db_conn.lock().unwrap_or_else(|p| p.into_inner());
     crate::database::save_user_profile(&conn, &profile).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn list_knowledge_documents(state: tauri::State<'_, AppState>) -> Result<Vec<crate::database::KnowledgeDocument>, String> {
-    let conn = state.db_conn.lock().unwrap();
+    let conn = state.db_conn.lock().unwrap_or_else(|p| p.into_inner());
     crate::database::list_knowledge_documents(&conn).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn create_knowledge_document(state: tauri::State<'_, AppState>, doc: crate::database::KnowledgeDocument) -> Result<(), String> {
-    let conn = state.db_conn.lock().unwrap();
+    let conn = state.db_conn.lock().unwrap_or_else(|p| p.into_inner());
     crate::database::create_knowledge_document(&conn, &doc).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn delete_knowledge_document(state: tauri::State<'_, AppState>, id: String) -> Result<(), String> {
-    let conn = state.db_conn.lock().unwrap();
+    let conn = state.db_conn.lock().unwrap_or_else(|p| p.into_inner());
     crate::database::delete_knowledge_document(&conn, &id).map_err(|e| e.to_string())
 }
 
@@ -698,7 +701,27 @@ fn clear_screen_text(state: tauri::State<'_, AppState>) -> Result<(), String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     std::panic::set_hook(Box::new(|info| {
-        eprintln!("[CrackIt AI Panic] {}", info);
+        let msg = format!(
+            "[{:?}] [CrackIt AI Panic] {}\nLocation: {:?}\nBacktrace: {:?}",
+            std::time::SystemTime::now(),
+            info,
+            info.location(),
+            std::backtrace::Backtrace::capture()
+        );
+        eprintln!("{}", msg);
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open("crackit_panic.log") {
+            use std::io::Write;
+            let _ = writeln!(file, "{}\n---\n", msg);
+        }
+        if let Ok(exe_path) = std::env::current_exe() {
+            if let Some(dir) = exe_path.parent() {
+                let log_path = dir.join("crackit_panic.log");
+                if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(log_path) {
+                    use std::io::Write;
+                    let _ = writeln!(file, "{}\n---\n", msg);
+                }
+            }
+        }
     }));
 
     let qdrant_port = crate::port_picker::find_free_port().unwrap_or(63332);

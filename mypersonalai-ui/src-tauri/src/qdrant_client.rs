@@ -32,7 +32,11 @@ pub async fn compute_text_embedding(text: &str, api_key: Option<&str>) -> Vec<f3
 
     if let Some(key) = api_key {
         if key.starts_with("sk-") && !key.is_empty() {
-            let client = Client::new();
+            let client = Client::builder()
+                .connect_timeout(std::time::Duration::from_secs(5))
+                .timeout(std::time::Duration::from_secs(15))
+                .build()
+                .unwrap_or_else(|_| Client::new());
             let payload = json!({
                 "input": text.chars().take(8000).collect::<String>(),
                 "model": "text-embedding-3-small",
@@ -109,7 +113,11 @@ pub fn compute_local_hash_embedding(text: &str) -> Vec<f32> {
 
 /// Ensures the target Qdrant collection exists with Cosine similarity.
 pub async fn ensure_collection(port: u16, collection_name: &str) -> Result<bool, String> {
-    let client = Client::new();
+    let client = Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(5))
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .unwrap_or_else(|_| Client::new());
     let url = format!("http://127.0.0.1:{}/collections/{}", port, collection_name);
 
     let check_res = client.get(&url).send().await;
@@ -152,7 +160,11 @@ pub async fn upsert_points(
         return Ok(true);
     }
 
-    let client = Client::new();
+    let client = Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(5))
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .unwrap_or_else(|_| Client::new());
     let url = format!("http://127.0.0.1:{}/collections/{}/points", port, collection_name);
 
     let formatted_points: Vec<Value> = points
@@ -192,7 +204,11 @@ pub async fn search_knowledge(
     query_vector: &[f32],
     limit: usize,
 ) -> Result<Vec<KnowledgeMatch>, String> {
-    let client = Client::new();
+    let client = Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(5))
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .unwrap_or_else(|_| Client::new());
     let url = format!("http://127.0.0.1:{}/collections/{}/points/search", port, collection_name);
 
     let payload = json!({

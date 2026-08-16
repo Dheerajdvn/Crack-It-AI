@@ -56,8 +56,10 @@ pub fn init_db() -> Result<Connection, rusqlite::Error> {
     };
     let conn = Connection::open(db_path)?;
 
-    // Enable foreign keys
+    // Enable foreign keys and WAL mode for high-concurrency read/write
     conn.execute("PRAGMA foreign_keys = ON;", [])?;
+    let _ = conn.execute("PRAGMA journal_mode = WAL;", []);
+    let _ = conn.execute("PRAGMA synchronous = NORMAL;", []);
 
     // Auto-migrate old documents schema to new names
     let _ = conn.execute("ALTER TABLE documents RENAME COLUMN file_name TO title", []);
