@@ -255,7 +255,7 @@ export default function App() {
     setError(null);
     try {
       const activeProvider = localStorage.getItem('crackit_primary_provider') || localStorage.getItem('mypersonalai_primary_provider') || 'GEMINI';
-      const activeModel = localStorage.getItem(`crackit_model_${activeProvider}`) || localStorage.getItem(`mypersonalai_model_${activeProvider}`) || 'gemini-3.7-flash';
+      const activeModel = localStorage.getItem(`crackit_model_${activeProvider}`) || localStorage.getItem(`mypersonalai_model_${activeProvider}`) || (activeProvider === 'GEMINI' ? 'gemini-3.7-flash' : activeProvider === 'GROQ' ? 'llama-3.3-70b-versatile' : activeProvider === 'ANTHROPIC' ? 'claude-sonnet-4.6' : 'gpt-5.4');
       const created = await api.createConversation({
         title: 'New conversation',
         provider: activeProvider,

@@ -20,21 +20,27 @@ pub async fn fetch_models_for_provider(provider: &str, api_key: &str) -> Result<
         .build()
         .unwrap_or_else(|_| Client::new());
     let norm = provider.trim().to_uppercase();
+    let key = api_key.trim();
+    if key.is_empty() {
+        return Err("API key is missing. Please enter your API key first.".to_string());
+    }
 
     match norm.as_str() {
         "GEMINI" | "GOOGLE" => {
             let url = "https://generativelanguage.googleapis.com/v1beta/models";
             let res = client
                 .get(url)
-                .header("x-goog-api-key", api_key.trim())
+                .header("x-goog-api-key", key)
                 .send()
                 .await
-                .map_err(|e| format!("Gemini API network error: {}", e))?;
+                .map_err(|e| format!("Network/Connection Error: Could not reach Gemini API ({})", e))?;
 
-            if !res.status().is_success() {
-                let status = res.status();
-                let err = res.text().await.unwrap_or_default();
-                return Err(format!("Gemini API Error (HTTP {}): {}", status, err));
+            let status = res.status();
+            if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+                return Err("Invalid API Key: Authentication failed. Please check your Gemini key.".to_string());
+            } else if !status.is_success() {
+                let err_text = res.text().await.unwrap_or_default();
+                return Err(format!("Gemini API Error (HTTP {}): {}", status, err_text));
             }
 
             let data: Value = res.json().await.map_err(|e| format!("JSON parse error: {}", e))?;
@@ -43,6 +49,13 @@ pub async fn fetch_models_for_provider(provider: &str, api_key: &str) -> Result<
                 for m in models {
                     if let Some(name_raw) = m.get("name").and_then(|n| n.as_str()) {
                         let id = name_raw.strip_prefix("models/").unwrap_or(name_raw).to_string();
+                        let lower = id.to_lowercase();
+
+                        // Filter out non-chat / utility models like embedding, tts, imagen
+                        if lower.contains("embedding") || lower.contains("tts") || lower.contains("imagen") || lower.contains("aqa") {
+                            continue;
+                        }
+
                         let supported_methods = m.get("supportedGenerationMethods").and_then(|s| s.as_array());
                         let supports_generate = supported_methods.map_or(true, |methods| {
                             methods.iter().any(|v| v.as_str() == Some("generateContent"))
@@ -60,12 +73,12 @@ pub async fn fetch_models_for_provider(provider: &str, api_key: &str) -> Result<
                 }
             }
             if list.is_empty() {
-                // Fallback default list
+                // Curated fallback list based on verified production models
                 return Ok(vec![
-                    FetchedModel { id: "gemini-3.7-flash".to_string(), name: "Gemini 3.7 Flash Medium".to_string(), description: "Flagship multimodal vision & reasoning (Recommended)".to_string() },
-                    FetchedModel { id: "gemini-3.6-flash".to_string(), name: "Gemini 3.6 Flash Medium".to_string(), description: "High-performance fast agentic inference".to_string() },
-                    FetchedModel { id: "gemini-3.5-flash".to_string(), name: "Gemini 3.5 Flash Medium".to_string(), description: "Sustained reasoning & coding tasks".to_string() },
-                    FetchedModel { id: "gemini-3.1-pro".to_string(), name: "Gemini 3.1 Pro Low".to_string(), description: "Frontier reasoning & system design".to_string() },
+                    FetchedModel { id: "gemini-2.5-flash".to_string(), name: "Gemini 2.5 Flash".to_string(), description: "Flagship fast multimodal reasoning (Recommended)".to_string() },
+                    FetchedModel { id: "gemini-1.5-flash".to_string(), name: "Gemini 1.5 Flash".to_string(), description: "High speed multimodal assistance".to_string() },
+                    FetchedModel { id: "gemini-1.5-pro".to_string(), name: "Gemini 1.5 Pro".to_string(), description: "Complex system design & long context".to_string() },
+                    FetchedModel { id: "gemini-2.0-flash".to_string(), name: "Gemini 2.0 Flash".to_string(), description: "Next-gen experimental flash model".to_string() },
                 ]);
             }
             Ok(list)
@@ -73,15 +86,17 @@ pub async fn fetch_models_for_provider(provider: &str, api_key: &str) -> Result<
         "GROQ" => {
             let res = client
                 .get("https://api.groq.com/openai/v1/models")
-                .bearer_auth(api_key.trim())
+                .bearer_auth(key)
                 .send()
                 .await
-                .map_err(|e| format!("Groq API network error: {}", e))?;
+                .map_err(|e| format!("Network/Connection Error: Could not reach Groq API ({})", e))?;
 
-            if !res.status().is_success() {
-                let status = res.status();
-                let err = res.text().await.unwrap_or_default();
-                return Err(format!("Groq API Error (HTTP {}): {}", status, err));
+            let status = res.status();
+            if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+                return Err("Invalid API Key: Authentication failed. Please check your Groq key.".to_string());
+            } else if !status.is_success() {
+                let err_text = res.text().await.unwrap_or_default();
+                return Err(format!("Groq API Error (HTTP {}): {}", status, err_text));
             }
 
             let data: Value = res.json().await.map_err(|e| format!("JSON parse error: {}", e))?;
@@ -90,7 +105,8 @@ pub async fn fetch_models_for_provider(provider: &str, api_key: &str) -> Result<
                 for m in models {
                     if let Some(id) = m.get("id").and_then(|i| i.as_str()) {
                         let is_active = m.get("active").and_then(|a| a.as_bool()).unwrap_or(true);
-                        if is_active {
+                        // Filter out whisper audio models from chat LLM list
+                        if is_active && !id.starts_with("whisper-") {
                             list.push(FetchedModel {
                                 id: id.to_string(),
                                 name: id.to_string(),
@@ -100,20 +116,31 @@ pub async fn fetch_models_for_provider(provider: &str, api_key: &str) -> Result<
                     }
                 }
             }
+            if list.is_empty() {
+                return Ok(vec![
+                    FetchedModel { id: "llama3-70b-8192".to_string(), name: "LLaMA 3 70B (8k)".to_string(), description: "Ultra-fast LPU inference (Recommended)".to_string() },
+                    FetchedModel { id: "llama-3.3-70b-versatile".to_string(), name: "LLaMA 3.3 70B Versatile".to_string(), description: "High accuracy versatile chat".to_string() },
+                    FetchedModel { id: "llama3-8b-8192".to_string(), name: "LLaMA 3 8B (8k)".to_string(), description: "Sub-100ms ultra-low latency".to_string() },
+                    FetchedModel { id: "mixtral-8x7b-32768".to_string(), name: "Mixtral 8x7B (32k)".to_string(), description: "Large context window fast analysis".to_string() },
+                    FetchedModel { id: "deepseek-r1-distill-llama-70b".to_string(), name: "DeepSeek R1 Distill 70B".to_string(), description: "High-level reasoning & coding".to_string() },
+                ]);
+            }
             Ok(list)
         }
         "OPENAI" => {
             let res = client
                 .get("https://api.openai.com/v1/models")
-                .bearer_auth(api_key.trim())
+                .bearer_auth(key)
                 .send()
                 .await
-                .map_err(|e| format!("OpenAI API network error: {}", e))?;
+                .map_err(|e| format!("Network/Connection Error: Could not reach OpenAI API ({})", e))?;
 
-            if !res.status().is_success() {
-                let status = res.status();
-                let err = res.text().await.unwrap_or_default();
-                return Err(format!("OpenAI API Error (HTTP {}): {}", status, err));
+            let status = res.status();
+            if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+                return Err("Invalid API Key: Authentication failed. Please check your OpenAI key.".to_string());
+            } else if !status.is_success() {
+                let err_text = res.text().await.unwrap_or_default();
+                return Err(format!("OpenAI API Error (HTTP {}): {}", status, err_text));
             }
 
             let data: Value = res.json().await.map_err(|e| format!("JSON parse error: {}", e))?;
@@ -121,7 +148,10 @@ pub async fn fetch_models_for_provider(provider: &str, api_key: &str) -> Result<
             if let Some(models) = data.get("data").and_then(|m| m.as_array()) {
                 for m in models {
                     if let Some(id) = m.get("id").and_then(|i| i.as_str()) {
-                        if id.starts_with("gpt-") || id.starts_with("o1") || id.starts_with("o3") || id.starts_with("o4") || id.starts_with("chatgpt") {
+                        let lower = id.to_lowercase();
+                        // Filter to chat/text models, excluding tts, whisper, dall-e, text-embedding
+                        if (id.starts_with("gpt-") || id.starts_with("o1") || id.starts_with("o3") || id.starts_with("o4") || id.starts_with("chatgpt"))
+                            && !lower.contains("tts") && !lower.contains("whisper") && !lower.contains("dall-e") && !lower.contains("embedding") {
                             list.push(FetchedModel {
                                 id: id.to_string(),
                                 name: id.to_string(),
@@ -131,31 +161,52 @@ pub async fn fetch_models_for_provider(provider: &str, api_key: &str) -> Result<
                     }
                 }
             }
-            // Sort gpt-4o / gpt-5 to the top
+            if list.is_empty() {
+                return Ok(vec![
+                    FetchedModel { id: "gpt-4o".to_string(), name: "GPT-4o (Omni)".to_string(), description: "Flagship multimodal vision & reasoning (Recommended)".to_string() },
+                    FetchedModel { id: "gpt-4o-mini".to_string(), name: "GPT-4o Mini".to_string(), description: "Fast, lightweight and cost effective".to_string() },
+                    FetchedModel { id: "o3-mini".to_string(), name: "o3-mini Reasoning".to_string(), description: "Fast STEM & coding reasoning".to_string() },
+                ]);
+            }
             list.sort_by(|a, b| b.id.cmp(&a.id));
             Ok(list)
         }
         "ANTHROPIC" | "CLAUDE" => {
+            // Anthropic key validation check via test header
+            let test_payload = json!({
+                "model": "claude-3-5-sonnet-20241022",
+                "max_tokens": 1,
+                "messages": [{"role": "user", "content": "ping"}]
+            });
+            let res = client
+                .post("https://api.anthropic.com/v1/messages")
+                .header("x-api-key", key)
+                .header("anthropic-version", "2023-06-01")
+                .json(&test_payload)
+                .send()
+                .await
+                .map_err(|e| format!("Network/Connection Error: Could not reach Anthropic API ({})", e))?;
+
+            let status = res.status();
+            if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+                return Err("Invalid API Key: Authentication failed. Please check your Anthropic key.".to_string());
+            }
+
             Ok(vec![
-                FetchedModel {
-                    id: "claude-sonnet-4.6".to_string(),
-                    name: "Claude Sonnet 4.6 (Thinking)".to_string(),
-                    description: "Top-tier software architecture and nuanced reasoning".to_string(),
-                },
-                FetchedModel {
-                    id: "claude-opus-4.6".to_string(),
-                    name: "Claude Opus 4.6 (Thinking)".to_string(),
-                    description: "Frontier reasoning & complex coding".to_string(),
-                },
                 FetchedModel {
                     id: "claude-3-5-sonnet-20241022".to_string(),
                     name: "Claude 3.5 Sonnet v2".to_string(),
-                    description: "Precision code generation & writing".to_string(),
+                    description: "Precision code generation & writing (Recommended)".to_string(),
                 },
                 FetchedModel {
                     id: "claude-3-5-haiku-20241022".to_string(),
                     name: "Claude 3.5 Haiku".to_string(),
                     description: "Ultra-fast responsive assistance".to_string(),
+                },
+                FetchedModel {
+                    id: "claude-3-opus-20240229".to_string(),
+                    name: "Claude 3 Opus".to_string(),
+                    description: "Frontier reasoning & complex coding".to_string(),
                 },
             ])
         }
@@ -163,45 +214,12 @@ pub async fn fetch_models_for_provider(provider: &str, api_key: &str) -> Result<
     }
 }
 
-pub fn normalize_gemini_model(model: &str) -> String {
-    let clean = model.trim().to_lowercase();
-    match clean.as_str() {
-        "gemini-3.7-flash" | "gemini-3.6-flash" | "gemini-3.5-flash" | "gemini-3.1-pro" => clean,
-        "gemini-2.5-flash" | "gemini-1.5-flash" | "gemini-flash" | "gemini-flash-latest" => "gemini-3.7-flash".to_string(),
-        "gemini-2.5-pro" | "gemini-1.5-pro" | "gemini-pro" | "gemini-pro-latest" => "gemini-3.1-pro".to_string(),
-        m if m.starts_with("gemini-") || m.starts_with("learnlm") => clean, // Pass through valid Gemini model IDs
-        m if m.contains("pro") => "gemini-3.1-pro".to_string(),
-        _ => "gemini-3.7-flash".to_string(),
-    }
-}
-
-pub fn normalize_openai_model(model: &str) -> String {
-    let clean = model.trim().to_lowercase();
-    match clean.as_str() {
-        "gpt-5.4" | "gpt-5.6-sol" | "gpt-4o" | "gpt-4o-mini" | "o4-mini" | "o3-mini" => clean,
-        m if m.starts_with("gpt-") || m.starts_with("o1") || m.starts_with("o3") || m.starts_with("o4") || m.starts_with("chatgpt") => clean,
-        _ => "gpt-4o".to_string(),
-    }
-}
-
-pub fn normalize_anthropic_model(model: &str) -> String {
-    let clean = model.trim().to_lowercase();
-    match clean.as_str() {
-        "claude-sonnet-5" | "claude-opus-5" | "claude-fable-5" | "claude-haiku-4-5"
-        | "claude-sonnet-4.6" | "claude-opus-4.6"
-        | "claude-3-7-sonnet-20250219" | "claude-3-5-sonnet-20241022" | "claude-3-5-haiku-20241022" => clean,
-        m if m.starts_with("claude-") => clean, // Pass through valid Claude model IDs
-        _ => "claude-sonnet-5".to_string(),
-    }
-}
-
-pub fn normalize_groq_model(model: &str) -> String {
-    let clean = model.trim().to_lowercase();
-    match clean.as_str() {
-        "gpt-oss-120b" | "llama-3.3-70b-versatile" | "llama-4-scout-17b"
-        | "deepseek-r1-distill-llama-70b" | "llama-3.1-8b-instant" | "mixtral-8x7b-32768" => clean,
-        m if m.starts_with("llama-") || m.starts_with("mixtral-") || m.starts_with("deepseek-") || m.starts_with("whisper-") => clean,
-        _ => "llama-3.3-70b-versatile".to_string(),
+pub fn safe_clean_model_id(model: &str, default_fallback: &str) -> String {
+    let clean = model.trim();
+    if clean.is_empty() {
+        default_fallback.to_string()
+    } else {
+        clean.to_string()
     }
 }
 
@@ -216,7 +234,7 @@ pub async fn stream_openai_response(
         .connect_timeout(std::time::Duration::from_secs(10))
         .build()
         .unwrap_or_else(|_| Client::new());
-    let valid_model = normalize_openai_model(model);
+    let valid_model = safe_clean_model_id(model, "gpt-4o");
 
     // Map messages with multimodal vision support
     let mut formatted_messages = Vec::new();
@@ -321,7 +339,7 @@ pub async fn stream_groq_response(
         .connect_timeout(std::time::Duration::from_secs(10))
         .build()
         .unwrap_or_else(|_| Client::new());
-    let valid_model = normalize_groq_model(model);
+    let valid_model = safe_clean_model_id(model, "llama3-70b-8192");
 
     // Strip image_base64 fields — Groq doesn't support multimodal vision
     let formatted_messages: Vec<Value> = messages
@@ -405,7 +423,7 @@ pub async fn stream_gemini_response(
         .connect_timeout(std::time::Duration::from_secs(10))
         .build()
         .unwrap_or_else(|_| Client::new());
-    let valid_model = normalize_gemini_model(model);
+    let valid_model = safe_clean_model_id(model, "gemini-2.5-flash");
 
     let mut contents = Vec::new();
     let mut system_instruction_text = String::new();
@@ -575,7 +593,7 @@ pub async fn stream_anthropic_response(
         }
     }
 
-    let valid_model = normalize_anthropic_model(model);
+    let valid_model = safe_clean_model_id(model, "claude-3-5-sonnet-20241022");
     let mut payload_map = serde_json::Map::new();
     payload_map.insert("model".to_string(), json!(valid_model));
     payload_map.insert("max_tokens".to_string(), json!(4096));
@@ -643,35 +661,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_normalize_gemini_models() {
-        assert_eq!(normalize_gemini_model("gemini-3.7-flash"), "gemini-3.7-flash");
-        assert_eq!(normalize_gemini_model("gemini-3.1-pro"), "gemini-3.1-pro");
-        assert_eq!(normalize_gemini_model("gemini-pro"), "gemini-3.1-pro");
-        assert_eq!(normalize_gemini_model("gemini-flash"), "gemini-3.7-flash");
-        assert_eq!(normalize_gemini_model("unknown-custom"), "gemini-3.7-flash");
+    fn test_safe_clean_model_id_passthrough() {
+        // Verifies 100% exact model ID preservation without silent transformation
+        assert_eq!(safe_clean_model_id("gemini-2.5-flash", "gemini-2.5-flash"), "gemini-2.5-flash");
+        assert_eq!(safe_clean_model_id("gemini-1.5-flash", "gemini-2.5-flash"), "gemini-1.5-flash");
+        assert_eq!(safe_clean_model_id("llama3-70b-8192", "llama3-70b-8192"), "llama3-70b-8192");
+        assert_eq!(safe_clean_model_id("gpt-4o", "gpt-4o"), "gpt-4o");
+        assert_eq!(safe_clean_model_id("claude-3-5-sonnet-20241022", "claude-3-5-sonnet-20241022"), "claude-3-5-sonnet-20241022");
     }
 
     #[test]
-    fn test_normalize_openai_models() {
-        assert_eq!(normalize_openai_model("gpt-5.4"), "gpt-5.4");
-        assert_eq!(normalize_openai_model("gpt-4o"), "gpt-4o");
-        assert_eq!(normalize_openai_model("o4-mini"), "o4-mini");
-        assert_eq!(normalize_openai_model("unknown"), "gpt-4o");
-    }
-
-    #[test]
-    fn test_normalize_anthropic_models() {
-        assert_eq!(normalize_anthropic_model("claude-sonnet-5"), "claude-sonnet-5");
-        assert_eq!(normalize_anthropic_model("claude-opus-5"), "claude-opus-5");
-        assert_eq!(normalize_anthropic_model("claude-sonnet-4.6"), "claude-sonnet-4.6");
-        assert_eq!(normalize_anthropic_model("custom"), "claude-sonnet-5");
-    }
-
-    #[test]
-    fn test_normalize_groq_models() {
-        assert_eq!(normalize_groq_model("llama-3.3-70b-versatile"), "llama-3.3-70b-versatile");
-        assert_eq!(normalize_groq_model("gpt-oss-120b"), "gpt-oss-120b");
-        assert_eq!(normalize_groq_model("llama-4-scout-17b"), "llama-4-scout-17b");
-        assert_eq!(normalize_groq_model("unknown"), "llama-3.3-70b-versatile");
+    fn test_safe_clean_model_id_empty_fallback() {
+        assert_eq!(safe_clean_model_id("", "gemini-2.5-flash"), "gemini-2.5-flash");
+        assert_eq!(safe_clean_model_id("   ", "llama3-70b-8192"), "llama3-70b-8192");
     }
 }

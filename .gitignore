@@ -26,3 +26,9 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+
+# Vite build temp files
+*.timestamp-*.mjs
+
+# Local scratch files
+*.py

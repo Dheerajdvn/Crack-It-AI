@@ -85,26 +85,27 @@ const AUDIO_STT_MODELS = [
 
 const PROVIDER_MODELS: Record<CredentialProvider, { id: string; name: string; desc: string }[]> = {
   GEMINI: [
-    { id: 'gemini-3.7-flash', name: 'Gemini 3.7 Flash Medium', desc: 'State-of-the-art multimodal vision & fast reasoning (Recommended)' },
-    { id: 'gemini-3.6-flash', name: 'Gemini 3.6 Flash Medium', desc: 'High-performance fast agentic inference' },
-    { id: 'gemini-3.5-flash', name: 'Gemini 3.5 Flash Medium', desc: 'Sustained reasoning & coding tasks' },
-    { id: 'gemini-3.1-pro', name: 'Gemini 3.1 Pro Low', desc: 'Frontier reasoning & complex system design' },
+    { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', desc: 'Flagship fast multimodal reasoning (Recommended)' },
+    { id: 'gemini-1.5-flash', name: 'Gemini 1.5 Flash', desc: 'High speed multimodal assistance' },
+    { id: 'gemini-1.5-pro', name: 'Gemini 1.5 Pro', desc: 'Complex system design & long context' },
+    { id: 'gemini-2.0-flash', name: 'Gemini 2.0 Flash', desc: 'Next-gen experimental flash model' },
   ],
   GROQ: [
-    { id: 'gpt-oss-120b', name: 'GPT-OSS 120B (Medium)', desc: 'Ultra-high speed open-weights model on Groq LPU' },
-    { id: 'llama-3.3-70b-versatile', name: 'LLaMA 3.3 70B Versatile', desc: '300+ tokens/sec lightning speed (Ideal for Live Calls)' },
-    { id: 'deepseek-r1-distill-llama-70b', name: 'DeepSeek R1 Distill 70B', desc: 'High-level mathematical & coding reasoning' },
+    { id: 'llama3-70b-8192', name: 'LLaMA 3 70B (8k)', desc: 'Ultra-fast LPU inference (Recommended)' },
+    { id: 'llama-3.3-70b-versatile', name: 'LLaMA 3.3 70B Versatile', desc: 'High accuracy versatile chat' },
+    { id: 'llama3-8b-8192', name: 'LLaMA 3 8B (8k)', desc: 'Sub-100ms ultra-low latency' },
     { id: 'mixtral-8x7b-32768', name: 'Mixtral 8x7B (32k)', desc: 'Large context window fast analysis' },
+    { id: 'deepseek-r1-distill-llama-70b', name: 'DeepSeek R1 Distill 70B', desc: 'High-level reasoning & coding' },
   ],
   OPENAI: [
-    { id: 'gpt-5.4', name: 'GPT-5.4 Flagship', desc: 'Next-gen flagship multimodal intelligence' },
-    { id: 'gpt-4o', name: 'GPT-4o (Omni)', desc: 'Flagship multimodal vision & reasoning' },
+    { id: 'gpt-4o', name: 'GPT-4o (Omni)', desc: 'Flagship multimodal vision & reasoning (Recommended)' },
     { id: 'gpt-4o-mini', name: 'GPT-4o Mini', desc: 'Fast, lightweight and cost effective' },
+    { id: 'o3-mini', name: 'o3-mini Reasoning', desc: 'Fast STEM & coding reasoning' },
   ],
   ANTHROPIC: [
-    { id: 'claude-sonnet-4.6', name: 'Claude Sonnet 4.6 (Thinking)', desc: 'Top-tier software architecture and nuanced reasoning' },
-    { id: 'claude-opus-4.6', name: 'Claude Opus 4.6 (Thinking)', desc: 'Complex reasoning & system design' },
-    { id: 'claude-3-5-sonnet-20241022', name: 'Claude 3.5 Sonnet v2', desc: 'Precision code generation & writing' },
+    { id: 'claude-3-5-sonnet-20241022', name: 'Claude 3.5 Sonnet v2', desc: 'Precision code generation & writing (Recommended)' },
+    { id: 'claude-3-5-haiku-20241022', name: 'Claude 3.5 Haiku', desc: 'Ultra-fast responsive assistance' },
+    { id: 'claude-3-opus-20240229', name: 'Claude 3 Opus', desc: 'Frontier reasoning & complex coding' },
   ],
 };
 
@@ -138,10 +139,10 @@ export function ProfileSettingsModal({ isOpen, onClose, onCredentialsUpdated }: 
   });
   const [selectedModels, setSelectedModels] = useState<Record<CredentialProvider, string>>(() => {
     return {
-      GEMINI: localStorage.getItem('crackit_model_GEMINI') || localStorage.getItem('mypersonalai_model_GEMINI') || 'gemini-3.7-flash',
-      GROQ: localStorage.getItem('crackit_model_GROQ') || localStorage.getItem('mypersonalai_model_GROQ') || 'llama-3.3-70b-versatile',
+      GEMINI: localStorage.getItem('crackit_model_GEMINI') || localStorage.getItem('mypersonalai_model_GEMINI') || 'gemini-2.5-flash',
+      GROQ: localStorage.getItem('crackit_model_GROQ') || localStorage.getItem('mypersonalai_model_GROQ') || 'llama3-70b-8192',
       OPENAI: localStorage.getItem('crackit_model_OPENAI') || localStorage.getItem('mypersonalai_model_OPENAI') || 'gpt-4o',
-      ANTHROPIC: localStorage.getItem('crackit_model_ANTHROPIC') || localStorage.getItem('mypersonalai_model_ANTHROPIC') || 'claude-sonnet-4.6',
+      ANTHROPIC: localStorage.getItem('crackit_model_ANTHROPIC') || localStorage.getItem('mypersonalai_model_ANTHROPIC') || 'claude-3-5-sonnet-20241022',
     };
   });
 

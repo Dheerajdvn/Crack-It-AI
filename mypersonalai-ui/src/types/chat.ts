@@ -114,3 +114,19 @@ export interface MockInterviewSession {
   transcriptJson: string;
   createdAt: string;
 }
+
+export interface OverlayHistoryMessage {
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+}
+
+export interface HudConversationItem {
+  id: string;
+  question: string;
+  answer: string;
+  mode?: string;
+  timestamp?: number;
+  isStreaming?: boolean;
+  error?: string | null;
+}
+

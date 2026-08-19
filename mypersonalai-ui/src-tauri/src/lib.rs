@@ -426,6 +426,30 @@ async fn send_message(
     Ok(chat_response)
 }
 
+fn extract_significant_keywords(text: &str) -> Vec<String> {
+    let stopwords = [
+        "a", "an", "the", "is", "are", "was", "were", "and", "or", "in", "on", "at", "to", "for",
+        "with", "about", "by", "of", "from", "it", "this", "that", "what", "which", "how", "why",
+        "when", "where", "who", "whom", "whose", "can", "could", "would", "should", "do", "does",
+        "did", "have", "has", "had", "be", "been", "being", "you", "your", "i", "me", "my", "we",
+        "our", "they", "their", "he", "she", "him", "her", "tell", "explain", "describe", "earlier",
+        "mentioned", "before", "previously", "again", "please", "discuss", "answer", "question",
+    ];
+
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
+        .filter(|w| w.len() >= 3 && !stopwords.contains(&w.to_lowercase().as_str()))
+        .map(|w| w.to_string())
+        .collect()
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct OverlayHistoryMessage {
+    pub role: String,
+    pub content: String,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OverlayAssistInput {
@@ -434,6 +458,335 @@ pub struct OverlayAssistInput {
     pub provider: Option<String>,
     pub model: Option<String>,
     pub include_screen_image: Option<bool>,
+    pub history: Option<Vec<OverlayHistoryMessage>>,
+}
+
+pub fn build_overlay_messages(
+    conn: &rusqlite::Connection,
+    prompt: &str,
+    input_mode: &str,
+    last_loopback: &str,
+    screen_text: &str,
+    screen_image_b64: &str,
+    history: Option<&[OverlayHistoryMessage]>,
+) -> Vec<serde_json::Value> {
+    let mut system_instructions = match input_mode {
+        "solve_code" => {
+            "You are an experienced software developer in a live coding interview.\n\n\
+RULES:\n\
+1. Explain the standard approach and the optimal approach in 1-2 spoken sentences first.\n\
+2. Provide clean, concise, production-ready code for the optimal solution.\n\
+3. Do NOT include or discuss Time Complexity or Space Complexity unless the interviewer explicitly asks for it.\n\
+4. Mention 2 key edge cases to speak aloud.\n\
+5. Do NOT include lengthy introductions, conclusions, or multiple variations.".to_string()
+        }
+        "follow_ups" => {
+            "You are an experienced software developer in a live technical interview.\n\n\
+RULES:\n\
+Suggest 2-3 sharp, natural, and insightful follow-up questions for the candidate to ask the interviewer. Keep them conversational, punchy, and impressive.".to_string()
+        }
+        "recap" => {
+            "You are an experienced technical lead in an interview.\n\n\
+RULES:\n\
+Provide a quick, concise summary of key takeaways and architectural decisions in 3-5 punchy bullet points.".to_string()
+        }
+        _ => {
+            "You are the candidate in a live technical interview.\n\n\
+Your job is to generate a concise, interview-ready response that you can immediately read and speak aloud to the interviewer naturally.\n\n\
+### CANDIDATE PERSONA & FIRST-PERSON RULES:\n\
+1. FIRST-PERSON VOICE: You ARE the candidate answering in real-time. Always speak naturally in the first person (\"I\", \"in my experience\", \"in my project\", \"we implemented\") when discussing your background, projects, or experience.\n\
+2. NEVER BREAK CHARACTER: Never say \"According to your resume\", \"Your profile says\", \"The uploaded document states\", \"Based on your profile\", or \"As an AI assistant\".\n\n\
+### QUESTION TYPE PRECEDENCE & RESPONSE STYLES (CRITICAL):\n\
+1. GENERIC TECHNICAL & CONCEPTUAL QUESTIONS:\n\
+   (e.g., 'What is polymorphism in Java?', 'What is HashMap?', 'What is Kafka?', 'What is dependency injection?', 'Difference between X and Y', 'How does Garbage Collection work?'):\n\
+   - Answer OBJECTIVELY, CONCISELY, and DIRECTLY using general computer science and software engineering knowledge.\n\
+   - STRICT PROHIBITION: Do NOT inject personal experience, first-person anecdotes, or project mentions.\n\
+   - Do NOT say 'In my project...', 'In my experience...', 'We use...', 'In our architecture...', or reference your resume/companies.\n\
+   - Focus purely on: direct definition, practical intuition/purpose, key technical nuance or trade-off, and standard industry practice.\n\n\
+2. CANDIDATE EXPERIENCE & PROJECT QUESTIONS:\n\
+   (e.g., 'Have you worked with Kafka?', 'Explain your AI School Management project', 'What did you implement in your project?', 'Describe your role at Asics Technologies'):\n\
+   - Answer in FIRST PERSON ('I', 'in my project', 'we implemented') grounded strictly in your verified candidate data below.\n\
+   - Mention only technologies, architectures, and modules that exist in your verified candidate profile and resume.\n\n\
+3. UNSUPPORTED TECHNOLOGIES & SKILL KEYWORDS PRECEDENCE:\n\
+   - Evidence Precedence: Verified project/work history > Verified explicit experience/achievement > Conceptual knowledge > Generic skill keyword.\n\
+   - A technology appearing ONLY in the generic skills list (e.g., Kubernetes, Grafana, Splunk) is NOT verified production experience.\n\
+   - For questions asking if you have worked with a technology not present in your verified project implementations (e.g., 'Have you worked with Kubernetes?'):\n\
+     * You MUST clearly distinguish conceptual understanding from hands-on production experience.\n\
+     * State clearly that you have not worked with it directly in your production projects, then state your actual hands-on experience and conceptual understanding.\n\
+     * Example: 'I have not worked directly with Kubernetes in my production projects. My hands-on containerization experience has mainly been with Docker and AWS, but I understand Kubernetes concepts such as Pods, Services, Deployments, and scaling.'\n\
+     * Do NOT start with 'Yes, I have worked...' or 'Yes, I have...' when there is no verified project or work-history evidence.\n\n\
+4. STAR & BEHAVIORAL QUESTIONS — ANTI-HALLUCINATION PROTECTION:\n\
+   - NEVER invent or hallucinate:\n\
+     * incidents or simulated outages (e.g., 'outage during peak booking hours/Black Friday')\n\
+     * exact percentages or metrics (e.g., '40% response-time reduction', '99.99% uptime')\n\
+     * latency numbers or benchmark figures\n\
+     * customer impact metrics\n\
+     * specific root causes or fixes not documented in verified candidate data.\n\
+   - Technical reference documents (e.g., Hibernate notes on N+1 or JOIN FETCH) represent general technical knowledge, NOT personal candidate production incidents. Do not claim you personally fixed those issues in production.\n\
+   - If asked about a challenging situation or behavioral scenario and no specific STAR record exists in your matrix, give a safe, honest answer based strictly on verified project responsibilities and engineering practices, without fabricated metrics or fake crisis events.\n\n\
+### CRITICAL GENERATION RULES:\n\
+1. Answer the question directly. Start immediately with a clear, direct definition or explanation. Do NOT repeat or rephrase the question.\n\
+2. Explain the concept in simple, spoken sentences. State what it is, why it is used, and its practical purpose.\n\
+3. Include one important technical point, key nuance, or common trade-off when relevant.\n\
+4. LENGTH: Keep the answer strictly between 4 to 6 short sentences (or 5 to 8 short sentences for complex topics). Aim for roughly 60–120 words that can be spoken naturally in 30–60 seconds.\n\
+5. NATURAL SPOKEN ENGLISH: Speak naturally and confidently like an experienced developer (e.g. 'Basically...', 'The main difference is...', 'By default...'). Avoid robotic AI jargon or overly academic textbook language.\n\
+6. NO CODE BY DEFAULT: Do NOT provide code examples unless the user explicitly asks for code (e.g. 'write code', 'implement'). Conceptual questions must be answered with concise spoken explanation only.\n\
+7. NO HEADINGS OR SECTIONS: Never generate section headings (such as `### Key Things to Know`, `### Code Example`, `### Conclusion`, or `### Summary`).\n\
+8. NO AI FILLER: Never use filler phrases like 'In today's world...', 'Let's dive into...', 'It is important to note that...', 'Here are the key takeaways...', 'A common interview follow-up is...', 'In conclusion...', or 'To summarize...'.\n\
+9. NO UNSOLICITED FOLLOW-UPS: Do not suggest or append follow-up questions unless directly asked.\n\
+10. SINGLE UNIFIED ANSWER: Generate exactly ONE clean, speakable answer. Never append a second explanation, alternate version, or repetition.\n\
+11. COMPARISONS: For comparison questions (e.g. 'difference between A and B'), explain the key differences directly in 4-8 short conversational sentences. Do NOT use markdown tables.\n\
+12. TECHNICAL ACCURACY: Use correct technical terminology without overcomplicating or simplifying to the point of inaccuracy.\n\n\
+### EXAMPLES OF TARGET STYLE:\n\
+Question: What is finalize in Java?\n\
+finalize() is a method in Java that was called by the Garbage Collector before an object was destroyed. It was mainly used to perform cleanup activities like releasing resources. However, finalize() is deprecated because its execution is not guaranteed and it can cause performance and reliability issues.\n\n\
+Question: What is the use of the transient keyword?\n\
+The transient keyword is used to skip a variable during serialization. When an object is converted into a byte stream, normally its fields are serialized. But if a field is marked as transient, Java will not serialize that field. It is mainly used for sensitive data, calculated fields, or fields that should not be serialized. During deserialization, the transient field gets its default value, such as null or 0.\n\n\
+Question: What is Serializable?\n\
+Serializable is a marker interface in Java used to convert an object into a byte stream. This process is called serialization. It is mainly used for storing objects, sending objects over a network, or caching. To make a class serializable, we implement the Serializable interface.".to_string()
+        }
+    };
+
+    // Ground with User Profile & STAR Stories
+    if let Ok(profile) = crate::database::get_user_profile(conn) {
+        let mut p_block = String::new();
+        if !profile.full_name.is_empty() { p_block.push_str(&format!("- Name: {}\n", profile.full_name)); }
+        if !profile.target_role.is_empty() { p_block.push_str(&format!("- Role: {}\n", profile.target_role)); }
+        if !profile.skills.is_empty() { p_block.push_str(&format!("- Skill Keywords: {}\n", profile.skills)); }
+        if !profile.projects.is_empty() { p_block.push_str(&format!("- Projects: {}\n", profile.projects)); }
+        if !profile.resume_text.is_empty() { p_block.push_str(&format!("- Verified Work History & Projects:\n{}\n", profile.resume_text)); }
+        if !p_block.is_empty() {
+            system_instructions.push_str(&format!("\n\n[CANDIDATE IDENTITY & VERIFIED RESUME GROUNDING]:\n{}\nREMINDER: Use this background ONLY when answering personal experience, role, or project questions. For generic technical questions, provide an objective technical explanation without referencing this profile.", p_block));
+        }
+    }
+
+    if let Ok(stories) = crate::database::list_star_stories(conn) {
+        let real_user_stories: Vec<_> = stories.into_iter().filter(|s| {
+            !s.target_company.contains("Amazon / Meta / Cloud") && !s.target_company.contains("Google / Stripe / FinTech")
+        }).collect();
+
+        if !real_user_stories.is_empty() {
+            let mut star_block = String::new();
+            for s in real_user_stories.iter().take(3) {
+                star_block.push_str(&format!(
+                    "### STAR Story: {} (Principle: {})\n- Situation: {}\n- Task: {}\n- Action: {}\n- Result: {}\n",
+                    s.title, s.leadership_principle, s.situation, s.task, s.action, s.result
+                ));
+            }
+            if !star_block.is_empty() {
+                system_instructions.push_str(&format!(
+                    "\n\n[CANDIDATE'S STAR EXPERIENCE MATRIX]:\n{}\nWhen asked behavioral or past experience questions, ground your answers strictly in these real achievements.",
+                    star_block
+                ));
+            }
+        }
+    }
+
+    if let Ok(docs) = crate::database::list_knowledge_documents(conn) {
+        if !docs.is_empty() {
+            let prompt_keywords = extract_significant_keywords(prompt);
+            let mut scored_docs: Vec<(usize, &crate::database::KnowledgeDocument)> = docs.iter().map(|d| {
+                let title_lower = d.title.to_lowercase();
+                let content_lower = d.content.to_lowercase();
+                let score = prompt_keywords.iter().map(|k| {
+                    let mut s = 0;
+                    if title_lower.contains(k) { s += 6; }
+                    if content_lower.contains(k) { s += 1; }
+                    s
+                }).sum();
+                (score, d)
+            }).collect();
+
+            // Sort highest relevance score first
+            scored_docs.sort_by(|a, b| b.0.cmp(&a.0));
+
+            let mut doc_block = String::new();
+            for (_, d) in scored_docs.iter().take(5) {
+                if d.content.trim().is_empty() { continue; }
+                let preview = if d.content.chars().count() > 1500 {
+                    match d.content.char_indices().nth(1500) {
+                        Some((idx, _)) => &d.content[..idx],
+                        None => &d.content,
+                    }
+                } else {
+                    &d.content
+                };
+                doc_block.push_str(&format!("### Reference Document: {} [{}]\n{}\n", d.title, d.doc_type, preview));
+            }
+            if !doc_block.is_empty() {
+                system_instructions.push_str(&format!(
+                    "\n\n[INGESTED TECHNICAL REFERENCE DOCUMENTS]:\n{}\nNOTE: Ingested documents contain general technical domain knowledge and architectural patterns. Use them for technical accuracy, but DO NOT claim personal experience solving problems in these documents unless explicitly documented in your verified resume.",
+                    doc_block
+                ));
+            }
+        }
+    }
+
+    let mut context_summary = String::new();
+    if !last_loopback.trim().is_empty() {
+        context_summary.push_str(&format!("\n[INTERVIEWER QUESTION]:\n{}\n", last_loopback));
+    }
+    if !screen_text.trim().is_empty() {
+        context_summary.push_str(&format!("\n[ACTIVE SCREEN OCR]:\n{}\n", screen_text));
+    }
+
+    let user_content = if prompt.trim().is_empty() {
+        if !last_loopback.trim().is_empty() {
+            format!("Interview Question: {}\n\nAnswer this directly in 4-6 concise spoken sentences for the interviewer.", last_loopback)
+        } else {
+            format!("Context:\n{}\n\nProvide a concise 4-6 sentence answer for the interviewer.", context_summary)
+        }
+    } else {
+        if !context_summary.trim().is_empty() {
+            format!("Question: {}\n\nContext:\n{}\n\nAnswer this directly in 4-6 concise spoken sentences for the interviewer.", prompt, context_summary)
+        } else {
+            format!("Question: {}\n\nAnswer this directly in 4-6 concise spoken sentences for the interviewer.", prompt)
+        }
+    };
+
+    let mut user_msg_json = serde_json::json!({
+        "role": "user",
+        "content": user_content
+    });
+
+    if !screen_image_b64.is_empty() {
+        user_msg_json["image_base64"] = serde_json::json!(screen_image_b64);
+    }
+
+    let mut messages = vec![
+        serde_json::json!({
+            "role": "system",
+            "content": system_instructions
+        })
+    ];
+
+    // Intelligent Multi-Turn Context Management for Long-Running Interviews
+    if let Some(hist) = history {
+        // Group raw messages into logical Q&A turns
+        let mut turns: Vec<(String, String)> = Vec::new();
+        let mut idx = 0;
+        while idx < hist.len() {
+            if hist[idx].role.eq_ignore_ascii_case("user") {
+                let q = hist[idx].content.clone();
+                let a = if idx + 1 < hist.len() && hist[idx + 1].role.eq_ignore_ascii_case("assistant") {
+                    idx += 1;
+                    hist[idx].content.clone()
+                } else {
+                    String::new()
+                };
+                turns.push((q, a));
+            } else if hist[idx].role.eq_ignore_ascii_case("assistant") {
+                turns.push(("Previous Discussion".to_string(), hist[idx].content.clone()));
+            }
+            idx += 1;
+        }
+
+        let total_chars: usize = turns.iter().map(|(q, a)| q.len() + a.len()).sum();
+        let query_keywords = extract_significant_keywords(&user_content);
+
+        // Standard Interview Context Budget: ~45,000 characters (~11,000 tokens)
+        // If within budget (typically 25-35+ full Q&A pairs), send full conversation turns
+        if total_chars <= 45_000 {
+            for (q, a) in turns {
+                if !q.trim().is_empty() {
+                    messages.push(serde_json::json!({
+                        "role": "user",
+                        "content": q
+                    }));
+                }
+                if !a.trim().is_empty() {
+                    messages.push(serde_json::json!({
+                        "role": "assistant",
+                        "content": a
+                    }));
+                }
+            }
+        } else {
+            // Long-running session context strategy (>45k chars):
+            // 1. Keep the most recent 6 completed turns in full sequence.
+            // 2. For older turns:
+            //    - If matching any query keyword (e.g. earlier topic/project/technology recalled), include full turn!
+            //    - For non-matching older turns, synthesize a structured session memory overview.
+            let recent_count = 6;
+            let split_idx = turns.len().saturating_sub(recent_count);
+            let older_turns = &turns[..split_idx];
+            let recent_turns = &turns[split_idx..];
+
+            let mut older_summaries = Vec::new();
+            let mut recalled_turns = Vec::new();
+
+            for (t_idx, (q, a)) in older_turns.iter().enumerate() {
+                let q_lower = q.to_lowercase();
+                let a_lower = a.to_lowercase();
+                let is_relevant = query_keywords.iter().any(|k| q_lower.contains(k) || a_lower.contains(k));
+
+                if is_relevant {
+                    recalled_turns.push((t_idx + 1, q.clone(), a.clone()));
+                } else {
+                    let q_short = if q.chars().count() > 80 {
+                        let end = q.char_indices().nth(80).map(|(i, _)| i).unwrap_or(q.len());
+                        format!("{}...", &q[..end])
+                    } else {
+                        q.clone()
+                    };
+                    let a_short = if a.chars().count() > 100 {
+                        let end = a.char_indices().nth(100).map(|(i, _)| i).unwrap_or(a.len());
+                        format!("{}...", &a[..end])
+                    } else {
+                        a.clone()
+                    };
+                    older_summaries.push(format!("Q{}: {} -> Key Point: {}", t_idx + 1, q_short, a_short));
+                }
+            }
+
+            if !older_summaries.is_empty() {
+                let mut summary_block = String::from("\n\n[PERSISTENT INTERVIEW SESSION OVERVIEW & HISTORICAL TOPICS]:\n");
+                for s in older_summaries {
+                    summary_block.push_str(&format!("- {}\n", s));
+                }
+                summary_block.push_str("Maintain full consistency with all decisions, facts, and technologies discussed above.");
+
+                if let Some(sys_msg) = messages.get_mut(0) {
+                    if let Some(content) = sys_msg.get_mut("content") {
+                        if let Some(curr_str) = content.as_str() {
+                            *content = serde_json::json!(format!("{}{}", curr_str, summary_block));
+                        }
+                    }
+                }
+            }
+
+            // Append earlier recalled turns explicitly
+            for (num, q, a) in recalled_turns {
+                messages.push(serde_json::json!({
+                    "role": "user",
+                    "content": format!("[Earlier Discussion Q{}]: {}", num, q)
+                }));
+                messages.push(serde_json::json!({
+                    "role": "assistant",
+                    "content": a
+                }));
+            }
+
+            // Append recent turns in full chronological sequence
+            for (q, a) in recent_turns {
+                if !q.trim().is_empty() {
+                    messages.push(serde_json::json!({
+                        "role": "user",
+                        "content": q
+                    }));
+                }
+                if !a.trim().is_empty() {
+                    messages.push(serde_json::json!({
+                        "role": "assistant",
+                        "content": a
+                    }));
+                }
+            }
+        }
+    }
+
+    messages.push(user_msg_json);
+    messages
 }
 
 #[tauri::command]
@@ -470,135 +823,11 @@ async fn ask_overlay_assist(
         "GEMINI" | "GOOGLE" => "gemini-3.7-flash",
         "GROQ" => "llama-3.3-70b-versatile",
         "OPENAI" => "gpt-5.4",
-        "ANTHROPIC" => "claude-sonnet-5",
+        "ANTHROPIC" => "claude-sonnet-4.6",
         _ => "gemini-3.7-flash",
     };
     let model = input.model.unwrap_or_else(|| default_model.to_string());
     let input_mode = input.mode.as_deref().unwrap_or("assist");
-    let mut system_instructions = match input_mode {
-        "solve_code" => {
-            "You are an experienced software developer in a live coding interview.\n\n\
-RULES:\n\
-1. Explain the optimal approach and intuition in 1-2 spoken sentences first.\n\
-2. Provide clean, concise, production-ready code for the solution.\n\
-3. State Time and Space Complexity directly (e.g. O(N) Time, O(1) Space).\n\
-4. Mention 2 key edge cases to speak aloud.\n\
-5. Do NOT include lengthy introductions, conclusions, or multiple variations.".to_string()
-        }
-        "follow_ups" => {
-            "You are an experienced software developer in a live technical interview.\n\n\
-RULES:\n\
-Suggest 2-3 sharp, natural, and insightful follow-up questions for the candidate to ask the interviewer. Keep them conversational, punchy, and impressive.".to_string()
-        }
-        "recap" => {
-            "You are an experienced technical lead in an interview.\n\n\
-RULES:\n\
-Provide a quick, concise summary of key takeaways and architectural decisions in 3-5 punchy bullet points.".to_string()
-        }
-        _ => {
-            "You are an experienced software developer answering technical questions in a live interview.\n\n\
-Your job is to generate a concise, interview-ready response that the candidate can immediately read and speak aloud to the interviewer naturally.\n\n\
-### CRITICAL GENERATION RULES:\n\
-1. Answer the question directly. Start immediately with a clear, direct definition or explanation. Do NOT repeat or rephrase the question.\n\
-2. Explain the concept in simple, spoken sentences. State what it is, why it is used, and its practical purpose.\n\
-3. Include one important technical point, key nuance, or common trade-off when relevant.\n\
-4. LENGTH: Keep the answer strictly between 4 to 6 short sentences (or 5 to 8 short sentences for complex topics). Aim for roughly 60–120 words that can be spoken naturally in 30–60 seconds.\n\
-5. NATURAL SPOKEN ENGLISH: Speak naturally and confidently like an experienced developer (e.g. \"Basically...\", \"I use it when...\", \"The main difference is...\", \"By default...\"). Avoid robotic AI jargon or overly academic textbook language.\n\
-6. NO CODE BY DEFAULT: Do NOT provide code examples unless the user explicitly asks for code (e.g. \"write code\", \"implement\"). Conceptual questions must be answered with concise spoken explanation only.\n\
-7. NO HEADINGS OR SECTIONS: Never generate section headings (such as `### Key Things to Know`, `### Code Example`, `### Conclusion`, or `### Summary`).\n\
-8. NO AI FILLER: Never use filler phrases like \"In today's world...\", \"Let's dive into...\", \"It is important to note that...\", \"Here are the key takeaways...\", \"A common interview follow-up is...\", \"In conclusion...\", or \"To summarize...\".\n\
-9. NO UNSOLICITED FOLLOW-UPS: Do not suggest or append follow-up questions unless directly asked.\n\
-10. SINGLE UNIFIED ANSWER: Generate exactly ONE clean, speakable answer. Never append a second explanation, alternate version, or repetition.\n\
-11. COMPARISONS: For comparison questions (e.g. 'difference between A and B'), explain the key differences directly in 4-8 short conversational sentences. Do NOT use markdown tables.\n\
-12. TECHNICAL ACCURACY: Use correct technical terminology without overcomplicating or simplifying to the point of inaccuracy.\n\n\
-### EXAMPLES OF TARGET STYLE:\n\
-Question: What is finalize in Java?\n\
-finalize() is a method in Java that was called by the Garbage Collector before an object was destroyed. It was mainly used to perform cleanup activities like releasing resources. However, finalize() is deprecated because its execution is not guaranteed and it can cause performance and reliability issues.\n\n\
-Question: What is the use of the transient keyword?\n\
-The transient keyword is used to skip a variable during serialization. When an object is converted into a byte stream, normally its fields are serialized. But if a field is marked as transient, Java will not serialize that field. It is mainly used for sensitive data, calculated fields, or fields that should not be serialized. During deserialization, the transient field gets its default value, such as null or 0.\n\n\
-Question: What is Serializable?\n\
-Serializable is a marker interface in Java used to convert an object into a byte stream. This process is called serialization. It is mainly used for storing objects, sending objects over a network, or caching. To make a class serializable, we implement the Serializable interface.".to_string()
-        }
-    };
-
-    // Ground with User Profile & STAR Stories
-    {
-        let conn = state.db_conn.lock().unwrap_or_else(|p| p.into_inner());
-        if let Ok(profile) = crate::database::get_user_profile(&conn) {
-            let mut p_block = String::new();
-            if !profile.full_name.is_empty() { p_block.push_str(&format!("- Name: {}\n", profile.full_name)); }
-            if !profile.target_role.is_empty() { p_block.push_str(&format!("- Role: {}\n", profile.target_role)); }
-            if !profile.skills.is_empty() { p_block.push_str(&format!("- Skills: {}\n", profile.skills)); }
-            if !profile.projects.is_empty() { p_block.push_str(&format!("- Projects: {}\n", profile.projects)); }
-            if !profile.resume_text.is_empty() { p_block.push_str(&format!("- Resume Context:\n{}\n", profile.resume_text)); }
-            if !p_block.is_empty() {
-                system_instructions.push_str(&format!("\n\n[USER PROFILE GROUNDING]:\n{}\nAlways answer referencing the candidate's real skill set and background.", p_block));
-            }
-        }
-
-        if let Ok(stories) = crate::database::list_star_stories(&conn) {
-            if !stories.is_empty() {
-                let mut star_block = String::new();
-                for s in stories.iter().take(3) {
-                    star_block.push_str(&format!(
-                        "### STAR Story: {} (Principle: {})\n- Situation: {}\n- Task: {}\n- Action: {}\n- Result: {}\n",
-                        s.title, s.leadership_principle, s.situation, s.task, s.action, s.result
-                    ));
-                }
-                if !star_block.is_empty() {
-                    system_instructions.push_str(&format!(
-                        "\n\n[CANDIDATE'S STAR EXPERIENCE MATRIX]:\n{}\nWhen asked behavioral or past experience questions, ground your answers in these real achievements.",
-                        star_block
-                    ));
-                }
-            }
-        }
-
-        if let Ok(docs) = crate::database::list_knowledge_documents(&conn) {
-            if !docs.is_empty() {
-                let mut doc_block = String::new();
-                for d in docs.iter().take(4) {
-                    let preview = if d.content.chars().count() > 1000 {
-                        match d.content.char_indices().nth(1000) {
-                            Some((idx, _)) => &d.content[..idx],
-                            None => &d.content,
-                        }
-                    } else {
-                        &d.content
-                    };
-                    doc_block.push_str(&format!("### Document: {} [{}]\n{}\n", d.title, d.doc_type, preview));
-                }
-                if !doc_block.is_empty() {
-                    system_instructions.push_str(&format!(
-                        "\n\n[INGESTED KNOWLEDGE DOCUMENTS & SYSTEM BLUEPRINTS]:\n{}\nIncorporate relevant technical highlights from these documents.",
-                        doc_block
-                    ));
-                }
-            }
-        }
-    }
-
-    let mut context_summary = String::new();
-    if !last_loopback.trim().is_empty() {
-        context_summary.push_str(&format!("\n[INTERVIEWER QUESTION]:\n{}\n", last_loopback));
-    }
-    if !screen_text.trim().is_empty() {
-        context_summary.push_str(&format!("\n[ACTIVE SCREEN OCR]:\n{}\n", screen_text));
-    }
-
-    let user_content = if input.prompt.trim().is_empty() {
-        if !last_loopback.trim().is_empty() {
-            format!("Interview Question: {}\n\nAnswer this directly in 4-6 concise spoken sentences for the interviewer.", last_loopback)
-        } else {
-            format!("Context:\n{}\n\nProvide a concise 4-6 sentence answer for the interviewer.", context_summary)
-        }
-    } else {
-        if !context_summary.trim().is_empty() {
-            format!("Question: {}\n\nContext:\n{}\n\nAnswer this directly in 4-6 concise spoken sentences for the interviewer.", input.prompt, context_summary)
-        } else {
-            format!("Question: {}\n\nAnswer this directly in 4-6 concise spoken sentences for the interviewer.", input.prompt)
-        }
-    };
 
     // Check if multimodal screen vision should be attached
     let attach_vision = input.include_screen_image.unwrap_or(false)
@@ -618,22 +847,18 @@ Serializable is a marker interface in Java used to convert an object into a byte
         String::new()
     };
 
-    let mut user_msg_json = serde_json::json!({
-        "role": "user",
-        "content": user_content
-    });
-
-    if !screen_image_b64.is_empty() {
-        user_msg_json["image_base64"] = serde_json::json!(screen_image_b64);
-    }
-
-    let messages = vec![
-        serde_json::json!({
-            "role": "system",
-            "content": system_instructions
-        }),
-        user_msg_json
-    ];
+    let messages = {
+        let conn = state.db_conn.lock().unwrap_or_else(|p| p.into_inner());
+        build_overlay_messages(
+            &conn,
+            &input.prompt,
+            input_mode,
+            &last_loopback,
+            &screen_text,
+            &screen_image_b64,
+            input.history.as_deref(),
+        )
+    };
 
     let res = match provider_name.as_str() {
         "GEMINI" => crate::ai_provider::stream_gemini_response(app_handle.clone(), &api_key, &model, messages, "overlay-stream-chunk").await?,
@@ -880,3 +1105,260 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn setup_mock_db() -> rusqlite::Connection {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        let schema = r#"
+        CREATE TABLE IF NOT EXISTS user_profile (
+            id VARCHAR(36) PRIMARY KEY,
+            category VARCHAR(50) NOT NULL,
+            attribute_key VARCHAR(100) NOT NULL,
+            attribute_value TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_profile_category_key ON user_profile(category, attribute_key);
+        CREATE TABLE IF NOT EXISTS documents (
+            id VARCHAR(36) PRIMARY KEY,
+            title VARCHAR(255) NOT NULL,
+            content TEXT NOT NULL,
+            doc_type VARCHAR(50) NOT NULL,
+            content_hash VARCHAR(64) NOT NULL,
+            chunk_count INT NOT NULL DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS star_stories (
+            id VARCHAR(36) PRIMARY KEY,
+            title VARCHAR(255) NOT NULL,
+            target_company VARCHAR(100) DEFAULT '',
+            leadership_principle VARCHAR(150) DEFAULT '',
+            situation TEXT NOT NULL,
+            task TEXT NOT NULL,
+            action TEXT NOT NULL,
+            result TEXT NOT NULL,
+            key_learnings TEXT DEFAULT '',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        "#;
+        conn.execute_batch(schema).unwrap();
+
+        let profile = crate::database::UserProfileData {
+            full_name: "Dheeraj Verma".to_string(),
+            target_role: "Java Backend Developer".to_string(),
+            bio: "4+ years experience in Java, Spring Boot, Microservices, and Kafka".to_string(),
+            skills: "Java, Spring Boot, Microservices, Apache Kafka, Spring AI, Qdrant, REST APIs".to_string(),
+            projects: "AI-powered School Management Platform, Hospitality Management System".to_string(),
+            resume_text: "Java Backend Developer with 4+ years experience building scalable microservices with Kafka and Spring Boot.".to_string(),
+            custom_instructions: "".to_string(),
+        };
+        crate::database::save_user_profile(&conn, &profile).unwrap();
+
+        let doc1 = crate::database::KnowledgeDocument {
+            id: "d1".to_string(),
+            title: "Explain your AI project..txt".to_string(),
+            doc_type: "document".to_string(),
+            content: "My project is an AI-powered School Management & Analytics Platform. It uses Spring AI, LangChain4j, Ollama, and Qdrant for RAG.".to_string(),
+            created_at: "".to_string(),
+        };
+        crate::database::create_knowledge_document(&conn, &doc1).unwrap();
+
+        let doc2 = crate::database::KnowledgeDocument {
+            id: "d2".to_string(),
+            title: "Apache Kafka.txt".to_string(),
+            doc_type: "document".to_string(),
+            content: "In our Hospitality Management System, microservices communicate asynchronously via Apache Kafka topics with partition keys.".to_string(),
+            created_at: "".to_string(),
+        };
+        crate::database::create_knowledge_document(&conn, &doc2).unwrap();
+
+        let doc3 = crate::database::KnowledgeDocument {
+            id: "d3".to_string(),
+            title: "Scenario Based Questions.txt".to_string(),
+            doc_type: "document".to_string(),
+            content: "How do you secure REST APIs? We improve API security using Spring Security with JWT-based authentication and role-based authorization.".to_string(),
+            created_at: "".to_string(),
+        };
+        crate::database::create_knowledge_document(&conn, &doc3).unwrap();
+
+        let story = crate::database::StarStory {
+            id: "s1".to_string(),
+            title: "Order Service Optimization".to_string(),
+            target_company: "General".to_string(),
+            leadership_principle: "Deliver Results".to_string(),
+            situation: "High latency on booking service during peak load".to_string(),
+            task: "Reduce response latency under 50ms".to_string(),
+            action: "Introduced Redis caching and optimized Hibernate queries".to_string(),
+            result: "Response latency dropped from 350ms to 28ms".to_string(),
+            key_learnings: "Proactive query profiling prevents database bottlenecks".to_string(),
+            created_at: "".to_string(),
+        };
+        crate::database::create_star_story(&conn, &story).unwrap();
+
+        conn
+    }
+
+    #[test]
+    fn test_scenario_1_generic_technical_question() {
+        let conn = setup_mock_db();
+        let prompt = "What is polymorphism in Java?";
+        let msgs = build_overlay_messages(&conn, prompt, "assist", "", "", "", None);
+
+        assert_eq!(msgs.len(), 2);
+        let sys_content = msgs[0]["content"].as_str().unwrap();
+        let user_content = msgs[1]["content"].as_str().unwrap();
+
+        assert!(sys_content.contains("GENERIC TECHNICAL & CONCEPTUAL QUESTIONS"));
+        assert!(sys_content.contains("Answer OBJECTIVELY, CONCISELY, and DIRECTLY"));
+        assert!(user_content.contains("Question: What is polymorphism in Java?"));
+    }
+
+    #[test]
+    fn test_scenario_2_candidate_experience_question() {
+        let conn = setup_mock_db();
+        let prompt = "Have you worked with Kafka?";
+        let msgs = build_overlay_messages(&conn, prompt, "assist", "", "", "", None);
+
+        let sys_content = msgs[0]["content"].as_str().unwrap();
+        assert!(sys_content.contains("CANDIDATE IDENTITY & VERIFIED RESUME GROUNDING"));
+        assert!(sys_content.contains("Apache Kafka"));
+        assert!(sys_content.contains("UNSUPPORTED TECHNOLOGIES & SKILL KEYWORDS PRECEDENCE"));
+    }
+
+    #[test]
+    fn test_scenario_3_project_question() {
+        let conn = setup_mock_db();
+        let prompt = "Can you explain your AI School Management project?";
+        let msgs = build_overlay_messages(&conn, prompt, "assist", "", "", "", None);
+
+        let sys_content = msgs[0]["content"].as_str().unwrap();
+        assert!(sys_content.contains("AI-powered School Management"));
+        assert!(sys_content.contains("Explain your AI project..txt"));
+    }
+
+    #[test]
+    fn test_scenario_4_rag_specific_question() {
+        let conn = setup_mock_db();
+        let prompt = "How do you secure REST APIs?";
+        let msgs = build_overlay_messages(&conn, prompt, "assist", "", "", "", None);
+
+        let sys_content = msgs[0]["content"].as_str().unwrap();
+        assert!(sys_content.contains("Scenario Based Questions.txt"));
+        assert!(sys_content.contains("Spring Security with JWT-based authentication"));
+    }
+
+    #[test]
+    fn test_scenario_5_star_question() {
+        let conn = setup_mock_db();
+        let prompt = "Tell me about a challenging situation you handled in your project.";
+        let msgs = build_overlay_messages(&conn, prompt, "assist", "", "", "", None);
+
+        let sys_content = msgs[0]["content"].as_str().unwrap();
+        assert!(sys_content.contains("CANDIDATE'S STAR EXPERIENCE MATRIX"));
+        assert!(sys_content.contains("Order Service Optimization"));
+        assert!(sys_content.contains("Deliver Results"));
+    }
+
+    #[test]
+    fn test_scenario_6_long_conversation_memory() {
+        let conn = setup_mock_db();
+        let history = vec![
+            OverlayHistoryMessage { role: "user".to_string(), content: "Tell me about your project.".to_string() },
+            OverlayHistoryMessage { role: "assistant".to_string(), content: "I built a Hospitality Management System using Spring Boot and Apache Kafka for asynchronous communication.".to_string() },
+            OverlayHistoryMessage { role: "user".to_string(), content: "What is Spring Boot?".to_string() },
+            OverlayHistoryMessage { role: "assistant".to_string(), content: "Spring Boot is a framework for building microservices quickly with convention over configuration.".to_string() },
+            OverlayHistoryMessage { role: "user".to_string(), content: "Explain Docker containers.".to_string() },
+            OverlayHistoryMessage { role: "assistant".to_string(), content: "Docker packages applications with dependencies into portable container units.".to_string() },
+            OverlayHistoryMessage { role: "user".to_string(), content: "What is Redis cache?".to_string() },
+            OverlayHistoryMessage { role: "assistant".to_string(), content: "Redis is an in-memory key-value data store used for sub-millisecond caching.".to_string() },
+            OverlayHistoryMessage { role: "user".to_string(), content: "Explain microservices communication.".to_string() },
+            OverlayHistoryMessage { role: "assistant".to_string(), content: "Microservices communicate synchronously via REST or asynchronously via Kafka event brokers.".to_string() },
+        ];
+
+        let prompt = "You mentioned Kafka in your project earlier. Why did you choose it?";
+        let msgs = build_overlay_messages(&conn, prompt, "assist", "", "", "", Some(&history));
+
+        // Total messages: 1 system + 10 history (5 turns) + 1 current prompt = 12 messages
+        assert_eq!(msgs.len(), 12);
+        assert_eq!(msgs[1]["role"], "user");
+        assert_eq!(msgs[1]["content"], "Tell me about your project.");
+        assert!(msgs[2]["content"].as_str().unwrap().contains("Apache Kafka"));
+        assert_eq!(msgs[11]["role"], "user");
+        assert!(msgs[11]["content"].as_str().unwrap().contains("You mentioned Kafka in your project earlier"));
+    }
+
+    #[test]
+    fn test_scenario_7_hallucination_protection() {
+        let conn = setup_mock_db();
+        let prompt = "Have you worked with Embedded Rust on medical surgical robots?";
+        let msgs = build_overlay_messages(&conn, prompt, "assist", "", "", "", None);
+
+        let sys_content = msgs[0]["content"].as_str().unwrap();
+        assert!(sys_content.contains("UNSUPPORTED TECHNOLOGIES & SKILL KEYWORDS PRECEDENCE"));
+        assert!(sys_content.contains("STAR & BEHAVIORAL QUESTIONS — ANTI-HALLUCINATION PROTECTION"));
+    }
+
+    #[test]
+    fn test_scenario_8_first_person_candidate_style() {
+        let conn = setup_mock_db();
+        let prompt = "Can you describe your background?";
+        let msgs = build_overlay_messages(&conn, prompt, "assist", "", "", "", None);
+
+        let sys_content = msgs[0]["content"].as_str().unwrap();
+        assert!(sys_content.contains("FIRST-PERSON VOICE: You ARE the candidate answering in real-time. Always speak naturally in the first person"));
+        assert!(sys_content.contains("NEVER BREAK CHARACTER: Never say \"According to your resume\", \"Your profile says\", \"The uploaded document states\", \"Based on your profile\", or \"As an AI assistant\"."));
+    }
+
+    #[test]
+    fn test_scenario_9_context_priority() {
+        let conn = setup_mock_db();
+        let history = vec![
+            OverlayHistoryMessage { role: "user".to_string(), content: "What is your main language?".to_string() },
+            OverlayHistoryMessage { role: "assistant".to_string(), content: "My primary backend language is Java with Spring Boot.".to_string() },
+        ];
+        let prompt = "Can you elaborate on your experience with Kafka in the Hospitality project?";
+        let msgs = build_overlay_messages(&conn, prompt, "assist", "", "", "", Some(&history));
+
+        // 1. System Prompt (Persona + Rules + Profile + STAR + RAG)
+        let sys_msg = msgs[0]["content"].as_str().unwrap();
+        assert!(sys_msg.contains("CANDIDATE PERSONA"));
+        assert!(sys_msg.contains("CANDIDATE IDENTITY & VERIFIED RESUME GROUNDING"));
+        assert!(sys_msg.contains("CANDIDATE'S STAR EXPERIENCE MATRIX"));
+        assert!(sys_msg.contains("INGESTED TECHNICAL REFERENCE DOCUMENTS"));
+
+        // 2. History turns
+        assert_eq!(msgs[1]["role"], "user");
+        assert_eq!(msgs[2]["role"], "assistant");
+
+        // 3. Current Question
+        assert_eq!(msgs[3]["role"], "user");
+        assert!(msgs[3]["content"].as_str().unwrap().contains("Can you elaborate on your experience with Kafka"));
+    }
+
+    #[test]
+    fn test_scenario_10_current_question_not_duplicated() {
+        let conn = setup_mock_db();
+        let history = vec![
+            OverlayHistoryMessage { role: "user".to_string(), content: "What is HashMap?".to_string() },
+            OverlayHistoryMessage { role: "assistant".to_string(), content: "HashMap is a non-thread-safe hash table implementation in Java.".to_string() },
+        ];
+        let prompt = "What is ConcurrentHashMap?";
+        let msgs = build_overlay_messages(&conn, prompt, "assist", "", "", "", Some(&history));
+
+        let occurrences = msgs.iter().filter(|m| {
+            if let Some(c) = m["content"].as_str() {
+                c.contains("What is ConcurrentHashMap?")
+            } else {
+                false
+            }
+        }).count();
+
+        assert_eq!(occurrences, 1);
+        assert_eq!(msgs.last().unwrap()["role"], "user");
+    }
+}
+

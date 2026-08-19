@@ -776,4 +776,33 @@ mod tests {
         assert_eq!(loaded.target_role, "Staff Software Engineer");
         assert_eq!(loaded.skills, "Rust, Java, System Design, Distributed Systems");
     }
+
+    #[test]
+    fn test_dump_current_db() {
+        if let Ok(conn) = init_db() {
+            if let Ok(p) = get_user_profile(&conn) {
+                println!("=== STORED CANDIDATE PROFILE ===");
+                println!("Name: {}", p.full_name);
+                println!("Target Role: {}", p.target_role);
+                println!("Bio: {}", p.bio);
+                println!("Skills: {}", p.skills);
+                println!("Projects: {}", p.projects);
+                println!("Resume Preview: {}", p.resume_text.chars().take(300).collect::<String>());
+                println!("Custom Instructions: {}", p.custom_instructions);
+            }
+            if let Ok(stories) = list_star_stories(&conn) {
+                println!("=== STORED STAR STORIES ({}) ===", stories.len());
+                for s in stories {
+                    println!("- Story: {} | Principle: {} | Sit: {} | Act: {} | Res: {}", s.title, s.leadership_principle, s.situation, s.action, s.result);
+                }
+            }
+            if let Ok(docs) = list_knowledge_documents(&conn) {
+                println!("=== STORED KNOWLEDGE DOCUMENTS ({}) ===", docs.len());
+                for d in docs {
+                    println!("- Doc: {} [{}] | Preview: {}", d.title, d.doc_type, d.content.chars().take(200).collect::<String>());
+                }
+            }
+        }
+    }
 }
+

@@ -218,10 +218,7 @@ Evaluate the candidate's answer with strict standards. Return a valid JSON objec
 
     try {
       const evalProvider = (localStorage.getItem('crackit_default_provider') as string) || (localStorage.getItem('mypersonalai_default_provider') as string) || 'GEMINI';
-      let evalModel = localStorage.getItem(`crackit_model_${evalProvider}`) || localStorage.getItem(`mypersonalai_model_${evalProvider}`);
-      if (!evalModel || evalModel.includes('2.5') || evalModel.includes('1.5')) {
-        evalModel = evalProvider === 'GEMINI' ? 'gemini-3.7-flash' : evalProvider === 'GROQ' ? 'llama-3.3-70b-versatile' : evalProvider === 'ANTHROPIC' ? 'claude-sonnet-4.6' : 'gpt-4o';
-      }
+      const evalModel = localStorage.getItem(`crackit_model_${evalProvider}`) || localStorage.getItem(`mypersonalai_model_${evalProvider}`) || (evalProvider === 'GEMINI' ? 'gemini-3.7-flash' : evalProvider === 'GROQ' ? 'llama-3.3-70b-versatile' : evalProvider === 'ANTHROPIC' ? 'claude-sonnet-4.6' : 'gpt-5.4');
 
       const evaluationRes = await invoke<string>('ask_overlay_assist', {
         input: {
