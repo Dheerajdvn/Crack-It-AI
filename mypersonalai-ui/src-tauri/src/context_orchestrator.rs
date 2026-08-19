@@ -123,7 +123,15 @@ Your mission is to provide comprehensive, high-quality interview preparation, in
             let mut docs_block = String::new();
             for (_, doc) in scored_docs.iter().take(5) {
                 if doc.content.trim().is_empty() { continue; }
-                docs_block.push_str(&format!("### Reference Document: {}\n{}\n\n", doc.title, doc.content));
+                let preview = if doc.content.chars().count() > 1500 {
+                    match doc.content.char_indices().nth(1500) {
+                        Some((idx, _)) => &doc.content[..idx],
+                        None => &doc.content,
+                    }
+                } else {
+                    &doc.content
+                };
+                docs_block.push_str(&format!("### Reference Document: {}\n{}\n\n", doc.title, preview));
             }
             if !docs_block.is_empty() {
                 system_prompt.push_str(&format!(
@@ -144,9 +152,9 @@ Your mission is to provide comprehensive, high-quality interview preparation, in
         // Estimate system prompt tokens (chars / 4 approximation)
         let system_tokens = system_prompt.chars().count() / 4;
         let new_msg_tokens = new_user_message.chars().count() / 4;
-        // Default context budget ~100k tokens, leaving headroom for response
-        let max_context_tokens: usize = 90_000;
-        let available_for_history = max_context_tokens.saturating_sub(system_tokens + new_msg_tokens + 2000);
+        // Safe context budget (~6,000 tokens) to ensure compatibility across all API free-tier quotas (e.g. Groq 8k TPM)
+        let max_context_tokens: usize = 6_000;
+        let available_for_history = max_context_tokens.saturating_sub(system_tokens + new_msg_tokens + 1000);
 
         // Walk backwards through history, collecting messages until budget exhausted
         let mut selected: Vec<&crate::database::Message> = Vec::new();

@@ -105,21 +105,62 @@ pub async fn fetch_models_for_provider(provider: &str, api_key: &str) -> Result<
                 for m in models {
                     if let Some(id) = m.get("id").and_then(|i| i.as_str()) {
                         let is_active = m.get("active").and_then(|a| a.as_bool()).unwrap_or(true);
-                        // Filter out whisper audio models from chat LLM list
-                        if is_active && !id.starts_with("whisper-") {
-                            list.push(FetchedModel {
-                                id: id.to_string(),
-                                name: id.to_string(),
-                                description: format!("Groq LPU accelerated inference ({})", id),
-                            });
+                        let lower = id.to_lowercase();
+                        // Filter out whisper, guard, moderation, non-chat, and regional audio models
+                        if !is_active
+                            || id.starts_with("whisper-")
+                            || lower.contains("prompt-guard")
+                            || lower.contains("safeguard")
+                            || lower.contains("arabic-saudi")
+                            || lower.contains("embedding")
+                            || lower.contains("orpheus")
+                        {
+                            continue;
                         }
+
+                        let (display_name, desc) = match id {
+                            "llama-3.3-70b-versatile" => ("LLaMA 3.3 70B Versatile (Recommended)".to_string(), "Flagship versatile chat & coding on Groq LPUs".to_string()),
+                            "llama-3.1-8b-instant" => ("LLaMA 3.1 8B Instant (Ultra-Fast)".to_string(), "Sub-100ms ultra-low latency with high rate-limit quota".to_string()),
+                            "llama3-70b-8192" => ("LLaMA 3 70B (8k)".to_string(), "High performance 70B LPU inference".to_string()),
+                            "llama3-8b-8192" => ("LLaMA 3 8B (8k)".to_string(), "Ultra-fast low latency LPU inference".to_string()),
+                            "qwen/qwen3.6-27b" => ("Qwen 3.6 27B".to_string(), "High-accuracy coding & multilingual reasoning".to_string()),
+                            "openai/gpt-oss-120b" => ("GPT OSS 120B (Large)".to_string(), "120B Frontier open-weights model".to_string()),
+                            "openai/gpt-oss-20b" => ("GPT OSS 20B".to_string(), "20B Fast open-weights model".to_string()),
+                            "deepseek-r1-distill-llama-70b" => ("DeepSeek R1 Distill 70B".to_string(), "Deep reasoning and math/coding distillation".to_string()),
+                            "mixtral-8x7b-32768" => ("Mixtral 8x7B (32k)".to_string(), "MoE fast 32k context inference".to_string()),
+                            _ => (id.to_string(), format!("Groq LPU accelerated inference ({})", id)),
+                        };
+
+                        list.push(FetchedModel {
+                            id: id.to_string(),
+                            name: display_name,
+                            description: desc,
+                        });
                     }
                 }
             }
+
+            // Prioritize top recommended models at the top of the dropdown
+            list.sort_by_key(|m| {
+                match m.id.as_str() {
+                    "llama-3.3-70b-versatile" => 0,
+                    "llama-3.1-8b-instant" => 1,
+                    "qwen/qwen3.6-27b" => 2,
+                    "llama3-70b-8192" => 3,
+                    "llama3-8b-8192" => 4,
+                    "deepseek-r1-distill-llama-70b" => 5,
+                    "openai/gpt-oss-120b" => 6,
+                    "openai/gpt-oss-20b" => 7,
+                    "mixtral-8x7b-32768" => 8,
+                    _ => 50,
+                }
+            });
+
             if list.is_empty() {
                 return Ok(vec![
+                    FetchedModel { id: "llama-3.3-70b-versatile".to_string(), name: "LLaMA 3.3 70B Versatile (Recommended)".to_string(), description: "High accuracy versatile chat".to_string() },
+                    FetchedModel { id: "llama-3.1-8b-instant".to_string(), name: "LLaMA 3.1 8B Instant (Ultra-Fast)".to_string(), description: "Sub-100ms ultra-low latency with high rate-limit quota".to_string() },
                     FetchedModel { id: "llama3-70b-8192".to_string(), name: "LLaMA 3 70B (8k)".to_string(), description: "Ultra-fast LPU inference (Recommended)".to_string() },
-                    FetchedModel { id: "llama-3.3-70b-versatile".to_string(), name: "LLaMA 3.3 70B Versatile".to_string(), description: "High accuracy versatile chat".to_string() },
                     FetchedModel { id: "llama3-8b-8192".to_string(), name: "LLaMA 3 8B (8k)".to_string(), description: "Sub-100ms ultra-low latency".to_string() },
                     FetchedModel { id: "mixtral-8x7b-32768".to_string(), name: "Mixtral 8x7B (32k)".to_string(), description: "Large context window fast analysis".to_string() },
                     FetchedModel { id: "deepseek-r1-distill-llama-70b".to_string(), name: "DeepSeek R1 Distill 70B".to_string(), description: "High-level reasoning & coding".to_string() },
@@ -476,6 +517,16 @@ pub async fn stream_gemini_response(
             }),
         );
     }
+    payload_map.insert(
+        "generationConfig".to_string(),
+        json!({
+            "temperature": 0.3,
+            "maxOutputTokens": 1024,
+            "thinkingConfig": {
+                "thinkingBudget": 0
+            }
+        }),
+    );
     let payload = Value::Object(payload_map);
 
     let url = format!(

@@ -155,20 +155,26 @@ impl SttEngineWrapper {
             .text("language", "en")
             .part("file", part);
 
-        if let Some(ctx) = prompt_context {
-            if !ctx.trim().is_empty() {
-                // Pass last ~200 chars to Whisper prompt safely using char boundaries
-                let prompt_str = if ctx.chars().count() > 200 {
-                    match ctx.char_indices().rev().nth(199) {
+        // Build technical software engineering vocabulary prompt to bias Whisper against homophone confusion (e.g. array vs approach) and phone-number formatting
+        const TECH_VOCAB_PROMPT: &str = "Technical software engineering coding interview: Java, Python, Spring Boot, array, ArrayList, HashMap, int[], non-repeating element, data structures, algorithms, Big-O, test cases.";
+
+        let full_prompt = match prompt_context {
+            Some(ctx) if !ctx.trim().is_empty() => {
+                // Slicing context safely at character boundaries (up to 150 chars)
+                let recent_ctx = if ctx.chars().count() > 150 {
+                    match ctx.char_indices().rev().nth(149) {
                         Some((idx, _)) => &ctx[idx..],
                         None => ctx,
                     }
                 } else {
                     ctx
                 };
-                form = form.text("prompt", prompt_str.to_string());
+                format!("{} Recent context: {}", TECH_VOCAB_PROMPT, recent_ctx)
             }
-        }
+            _ => TECH_VOCAB_PROMPT.to_string(),
+        };
+
+        form = form.text("prompt", full_prompt);
 
         let res = client.post(endpoint)
             .bearer_auth(api_key.trim())

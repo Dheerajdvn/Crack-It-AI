@@ -470,28 +470,45 @@ pub fn build_overlay_messages(
     screen_image_b64: &str,
     history: Option<&[OverlayHistoryMessage]>,
 ) -> Vec<serde_json::Value> {
-    let mut system_instructions = match input_mode {
-        "solve_code" => {
-            "You are an experienced software developer in a live coding interview.\n\n\
+    let full_query_text = format!("{} {} {}", prompt, last_loopback, screen_text).to_lowercase();
+    let is_coding_intent = input_mode == "solve_code"
+        || full_query_text.contains("write code")
+        || full_query_text.contains("write the java code")
+        || full_query_text.contains("write java code")
+        || full_query_text.contains("write python code")
+        || full_query_text.contains("write a function")
+        || full_query_text.contains("write function")
+        || full_query_text.contains("coding question")
+        || full_query_text.contains("code problem")
+        || full_query_text.contains("leetcode")
+        || full_query_text.contains("implement a")
+        || full_query_text.contains("implement the")
+        || full_query_text.contains("non-repeating element")
+        || full_query_text.contains("two sum")
+        || full_query_text.contains("find the first non-repeating")
+        || (full_query_text.contains("given an integer") && (full_query_text.contains("array") || full_query_text.contains("find") || full_query_text.contains("approach")));
+
+    let mut system_instructions = if is_coding_intent {
+        "You are an experienced software developer in a live coding interview.\n\n\
 RULES:\n\
-1. Explain the standard approach and the optimal approach in 1-2 spoken sentences first.\n\
-2. Provide clean, concise, production-ready code for the optimal solution.\n\
-3. Do NOT include or discuss Time Complexity or Space Complexity unless the interviewer explicitly asks for it.\n\
-4. Mention 2 key edge cases to speak aloud.\n\
-5. Do NOT include lengthy introductions, conclusions, or multiple variations.".to_string()
-        }
-        "follow_ups" => {
-            "You are an experienced software developer in a live technical interview.\n\n\
+1. Explain your algorithmic approach, intuition, and optimal strategy in 1-2 spoken sentences first.\n\
+2. Provide clean, complete, production-ready code for the optimal solution in a proper markdown code block (e.g. ```java or ```python).\n\
+3. Mention Big-O Time & Space Complexity and 2 key edge cases to speak aloud.\n\
+4. Keep the answer direct, practical, and interview-ready without unnecessary filler.".to_string()
+    } else {
+        match input_mode {
+            "follow_ups" => {
+                "You are an experienced software developer in a live technical interview.\n\n\
 RULES:\n\
 Suggest 2-3 sharp, natural, and insightful follow-up questions for the candidate to ask the interviewer. Keep them conversational, punchy, and impressive.".to_string()
-        }
-        "recap" => {
-            "You are an experienced technical lead in an interview.\n\n\
+            }
+            "recap" => {
+                "You are an experienced technical lead in an interview.\n\n\
 RULES:\n\
 Provide a quick, concise summary of key takeaways and architectural decisions in 3-5 punchy bullet points.".to_string()
-        }
-        _ => {
-            "You are the candidate in a live technical interview.\n\n\
+            }
+            _ => {
+                "You are the candidate in a live technical interview.\n\n\
 Your job is to generate a concise, interview-ready response that you can immediately read and speak aloud to the interviewer naturally.\n\n\
 ### CANDIDATE PERSONA & FIRST-PERSON RULES:\n\
 1. FIRST-PERSON VOICE: You ARE the candidate answering in real-time. Always speak naturally in the first person (\"I\", \"in my experience\", \"in my project\", \"we implemented\") when discussing your background, projects, or experience.\n\
@@ -545,6 +562,7 @@ The transient keyword is used to skip a variable during serialization. When an o
 Question: What is Serializable?\n\
 Serializable is a marker interface in Java used to convert an object into a byte stream. This process is called serialization. It is mainly used for storing objects, sending objects over a network, or caching. To make a class serializable, we implement the Serializable interface.".to_string()
         }
+    }
     };
 
     // Ground with User Profile & STAR Stories
@@ -1359,6 +1377,18 @@ mod tests {
 
         assert_eq!(occurrences, 1);
         assert_eq!(msgs.last().unwrap()["role"], "user");
+    }
+
+    #[test]
+    fn test_scenario_11_coding_intent_detection() {
+        let conn = setup_mock_db();
+        let prompt = "Given an integer array, find the first non-repeating element in the array. Try to explain your approach first, then write the Java code.";
+        let msgs = build_overlay_messages(&conn, prompt, "assist", "", "", "", None);
+
+        let sys_content = msgs[0]["content"].as_str().unwrap();
+        assert!(sys_content.contains("Explain your algorithmic approach, intuition, and optimal strategy in 1-2 spoken sentences first"));
+        assert!(sys_content.contains("Provide clean, complete, production-ready code for the optimal solution in a proper markdown code block"));
+        assert!(sys_content.contains("Mention Big-O Time & Space Complexity and 2 key edge cases"));
     }
 }
 
